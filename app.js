@@ -927,12 +927,40 @@ function todoGroups() {
   g.now.sort(byDate); g.next.sort(byDate); g.none.sort(byRank); g.done.sort(byDone);
   return g;
 }
+/* 照「專案／分類」分：同一個專案編號底下可以有好幾類，例如停車場和建案；沒有編號的分類也算。 */
+function todoProjects() {
+  var by = {}, known = {};
+  function nums(name) { var m = /^(\d\d)(?:-(\d\d))? /.exec(name); return m ? [m[1], m[2]].filter(Boolean) : []; }
+  function names(t) { return t.group ? t.group.split(/、(?![^（]*）)/) : ['']; }
+  DB.todos.forEach(function (t) { if (!/^web/.test(t.id)) names(t).forEach(function (n) { known[n] = true; }); });
+  DB.todos.forEach(function (t) {
+    names(t).forEach(function (n) {
+      // 在這裡新增的用 Access 的專案名稱，和原本的分類寫法不同時併回去
+      if (!known[n]) { var same = Object.keys(known).filter(function (k) { return nums(n)[0] && nums(k).indexOf(nums(n)[0]) >= 0; }); if (same.length === 1) n = same[0]; }
+      var g = by[n] = by[n] || { key: n || '-', title: n || '沒有歸專案', group: n, items: [], open: 0, late: 0, pids: [] };
+      g.items.push(t);
+      if (t.group === n) { g.pids = t.pids; g.exact = true; }
+      if (t.open) { g.open++; if (t.date && daysTo(t.date) < 0) g.late++; }
+    });
+  });
+  return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return !a.group - !b.group || b.late - a.late || b.open - a.open || (a.title < b.title ? -1 : 1); });
+}
+function projectRow(g) {
+  return el('button', { type: 'button', class: 'prow', on: { click: function () { go({ name: 'todos', id: g.key }); } } }, el('b', { text: g.title }),
+    el('span', { class: 'hint' }, g.late ? el('span', { class: 'late', text: '過期 ' + g.late }) : '', el('span', { text: '未完成 ' + g.open })));
+}
+function openAndDone(mine, key) {
+  var open = mine.filter(function (t) { return t.open; }), done = mine.filter(function (t) { return !t.open; }).sort(byDone), top = open.filter(function (t) { return !t.up || open.indexOf(t.up) < 0; }).sort(byDate);
+  return [top.length ? todoList(key, top, { nest: true, project: true }) : el('p', { text: '沒有未完成的待辦。' }),
+    done.length ? fold('已完成和封存', done.length + ' 筆', function () { return todoList(key + 'done', done, { project: true }); }, { free: true }) : ''];
+}
 function showTodos() {
   var body = el('div', {}), top = el('div', {}), box = el('input', { type: 'search', autocomplete: 'off', placeholder: '例如：塗銷' }), finder = el('div', { class: 'filters', hidden: query.t === undefined }, el('label', {}, '找待辦（含已完成）', box));
+  var home = SEEN['todos||'] = SEEN['todos||'] || { open: null, shown: {} }, groups = todoProjects(), inside = view.id ? groups.filter(function (g) { return g.key === view.id; })[0] : null;
   box.value = query.t || '';
   var search = el('button', { type: 'button', class: 'go line', text: '找', 'aria-expanded': String(!finder.hidden) }), add = el('button', { type: 'button', class: 'go', text: '新增', 'aria-expanded': 'false' });
   search.addEventListener('click', function () { finder.hidden = !finder.hidden; search.setAttribute('aria-expanded', String(!finder.hidden)); query.t = finder.hidden ? undefined : ''; box.value = ''; paint(); if (!finder.hidden) box.focus(); });
-  add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on) { top.append(newTodo(function () { add.click(); })); top.querySelector('input').focus(); } });
+  add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on) { top.append(newTodo(function () { add.click(); }, null, inside && inside.exact && inside.group ? inside.group : '')); top.querySelector('input').focus(); } });
   box.addEventListener('input', function () { query.t = box.value; delete seen().shown.hit; paint(); });
   main.append(el('div', { class: 'headline' }, el('h1', { text: '待辦' }), el('div', { class: 'actions' }, search, add)),
     el('p', { class: 'small' }, el('span', { class: 'tag blue', text: '試用' }), ' 這是從 Notion 匯入的副本。在這裡改不會回到 Notion；正式切換前會重匯，這裡試改的會被蓋掉。'), top, finder, body);
@@ -945,36 +973,40 @@ function showTodos() {
       body.append(el('p', { role: 'status', text: hit.length ? '找到 ' + hit.length + ' 筆' : '找不到，換個字試試。' }), hit.length ? el('div', { class: 'job', style: 'margin:0' }, todoList('hit', hit)) : '');
       return;
     }
-    var g = todoGroups(), mem = seen(), now = mem.tab || 'now', people = contactGroup();
-    var tabs = [['now', '該處理', g.now.length, '今天沒有要處理的。'], ['next', '之後', g.next.length, '沒有排在之後的。'], ['none', '沒排日期', g.none.length, '都排好日期了。'], ['done', '已完成', g.done.length, '還沒有。'], ['people', '人脈', people.due, '還沒有人脈。']];
+    var g = todoGroups(), now = inside ? 'projects' : home.tab || 'projects', people = contactGroup(), live = groups.filter(function (x) { return x.open; });
+    var tabs = [['projects', '專案', live.length, '沒有未完成的待辦。'], ['now', '該處理', g.now.length, '今天沒有要處理的。'], ['next', '之後', g.next.length, '沒有排在之後的。'], ['none', '沒排日期', g.none.length, '都排好日期了。'], ['done', '已完成', g.done.length, '還沒有。'], ['people', '人脈', people.due, '還沒有人脈。']];
     body.append(el('div', { class: 'picks', role: 'group', 'aria-label': '要看哪一種' }, tabs.map(function (o) {
-      return el('button', { type: 'button', 'aria-pressed': String(o[0] === now), on: { click: function () { mem.tab = o[0]; mem.shown = {}; paint(); } } }, el('span', { text: o[1] }), ' ', el('span', { class: 'count', text: String(o[2]) }));
+      return el('button', { type: 'button', 'aria-pressed': String(o[0] === now), on: { click: function () { home.tab = o[0]; home.shown = {}; if (inside) go({ name: 'todos' }); else paint(); } } }, el('span', { text: o[1] }), ' ', el('span', { class: 'count', text: String(o[2]) }));
     })));
     var box = el('div', { class: 'job', style: 'margin:0' }), none = tabs.filter(function (o) { return o[0] === now; })[0][3];
-    if (now !== 'people') box.append(g[now].length ? todoList(now, g[now]) : el('p', { text: none }));
+    if (inside) {
+      var p = inside.pids.length === 1 && DB.project[inside.pids[0]];
+      box.append(el('div', { class: 'inside' }, link('回專案列表', function () { home.tab = 'projects'; go({ name: 'todos' }); }), p ? link('看地號和謄本', function () { go({ name: 'project', id: p.id }); }) : ''),
+        el('h2', { text: inside.title }), el('p', { class: 'small', text: '未完成 ' + inside.open + ' 筆' + (inside.late ? '，過期 ' + inside.late + ' 筆' : '') }));
+      box.append.apply(box, openAndDone(inside.items, 'in'));
+    } else if (now === 'projects') box.append(live.length ? paged(live, now, projectRow) : el('p', { text: none }));
+    else if (now !== 'people') box.append(g[now].length ? todoList(now, g[now]) : el('p', { text: none }));
     else if (DB.contactError) box.append(el('p', { class: 'warn', text: '人脈讀不出來：' + DB.contactError }));
     else box.append(el('p', { class: 'small', text: people.due + ' 人該聯絡，共 ' + people.all.length + ' 人' }), people.all.length ? paged(people.all, 'people', contactRow) : el('p', { text: none }));
     body.append(box);
   }
   paint();
 }
-function newTodo(close, pid) {
+function newTodo(close, pid, group) {
   var name = el('input', { type: 'text', maxlength: 100, placeholder: '例如：問余經理會簽進度' }), note = el('input', { type: 'text', maxlength: 500, placeholder: '可以不填' }), date = el('input', { type: 'date' });
   var project = el('select', {}, el('option', { value: '', text: '不歸專案' }), DB.projects.map(function (p) { return el('option', { value: String(p.id), selected: p.id === pid, text: p.title }); }));
   var save = el('button', { type: 'button', class: 'go', text: '存起來' }), warn = el('div', {});
   date.value = later(0);
-  save.addEventListener('click', function () { sendTodo(save, warn, function () { return server('addTodo', { name: name.value, note: note.value, date: date.value, project: project.value }); }, '加好了：' + name.value.trim()); });
-  return el('div', { class: 'job', style: 'margin:0 0 16px' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), el('label', {}, '專案', project), el('label', {}, '哪天處理（清空就是不排）', date), el('label', { class: 'grow' }, '現在的狀況', note)), warn, el('div', { class: 'actions' }, save, link('取消', close)));
+  save.addEventListener('click', function () { sendTodo(save, warn, function () { return server('addTodo', { name: name.value, note: note.value, date: date.value, project: group ? '' : project.value, group: group || '' }); }, '加好了：' + name.value.trim()); });
+  return el('div', { class: 'job', style: 'margin:0 0 16px' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), group ? el('div', { class: 'small', style: 'align-self:end;padding-bottom:12px', text: '專案：' + group }) : el('label', {}, '專案', project), el('label', {}, '哪天處理（清空就是不排）', date), el('label', { class: 'grow' }, '現在的狀況', note)), warn, el('div', { class: 'actions' }, save, link('取消', close)));
 }
 /* 專案頁的待辦：上級項目也在這裡的，收在上級底下。 */
 function projectTodos(p) {
   if (!DB.owner1) return '';
-  var mine = DB.todos.filter(function (t) { return t.pids.indexOf(p.id) >= 0; }), open = mine.filter(function (t) { return t.open; }), done = mine.filter(function (t) { return !t.open; }).sort(byDone);
-  var top = open.filter(function (t) { return !t.up || open.indexOf(t.up) < 0; }).sort(byDate);
+  var mine = DB.todos.filter(function (t) { return t.pids.indexOf(p.id) >= 0; }), open = mine.filter(function (t) { return t.open; });
   return fold('待辦', DB.todoError ? '讀不出來' : open.length ? '未完成 ' + open.length + ' 筆' : '沒有未完成的', function () {
-    var add = el('div', {}), btn = link('新增一筆', function () { add.textContent = ''; add.append(newTodo(function () { add.textContent = ''; }, p.id)); add.querySelector('input').focus(); });
-    return [top.length ? todoList('todo', top, { nest: true, project: true }) : el('p', { text: '沒有未完成的待辦。' }), add, DB.todoError ? '' : btn,
-      done.length ? fold('已完成和封存', done.length + ' 筆', function () { return todoList('tododone', done, { project: true }); }, { free: true }) : ''];
+    var add = el('div', {}), btn = link('新增一筆', function () { add.textContent = ''; add.append(newTodo(function () { add.textContent = ''; }, p.id)); add.querySelector('input').focus(); }), rest = openAndDone(mine, 'todo');
+    return [rest[0], add, DB.todoError ? '' : btn, rest[1]];
   });
 }
 /* ---------- 人脈 ---------- */

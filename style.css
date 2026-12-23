@@ -71,6 +71,10 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 .picks { display: flex; gap: 8px; margin: 18px 0 14px; }
 .picks button { min-height: 48px; padding: 4px 18px; border: 0; border-radius: 6px; background: #E4E7E5; color: #424B46; font-size: 16px; white-space: nowrap; cursor: pointer; } .picks .count { font-variant-numeric: tabular-nums; }
 .picks button[aria-pressed=true] { background: #1B5B47; color: #fff; font-weight: 700; }
+/* 專案列表的一列 */
+.prow { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 8px 4px; border: 0; border-top: 1px solid #E6EAE7; background: none; text-align: left; cursor: pointer; } .prow:first-child { border-top: 0; } .prow:hover { background: #F8FAF8; }
+.prow b { font-size: 16px; } .prow .hint { display: flex; flex: none; gap: 14px; margin-left: auto; font-size: 14px; color: #53605A; font-variant-numeric: tabular-nums; } .prow::after { content: '›'; color: #1B5B47; font-size: 20px; }
+.inside { display: flex; justify-content: space-between; gap: 12px; } .inside + h2 { margin: 8px 0 0; font-size: 19px; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 14px; color: #53605A; } .pager .go { margin: 0; } .pager .go:disabled { opacity: .4; cursor: default; }
 .todoform { margin-top: 12px; } .todoform label, .lab { display: block; font-size: 13px; color: #53605A; } .lab { margin: 12px 0 6px; } .todoform .tabs { margin-bottom: 16px; }
 .todoform textarea { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid #B9C3BD; border-radius: 6px; font: inherit; font-size: 16px; color: #1C2521; }
@@ -87,7 +91,7 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
   header { padding: 6px 16px; } main { padding: 20px 16px 32px; } h1 { font-size: 22px; }
   .right { margin-left: 0; width: 100%; justify-content: space-between; }
   .under { display: block; margin: 0; } .cards { display: block; } .wide { display: none; } .stats { gap: 12px 28px; } .stats strong { font-size: 20px; }
-  .picks { gap: 5px; } .picks button { flex: 1 1 auto; min-width: 0; padding: 5px 4px; font-size: 14px; } .picks button span { display: block; }
+  .picks { gap: 5px; } .picks button { flex: 1 1 auto; min-width: 0; padding: 5px 3px; font-size: 14px; } .picks button span { display: block; }
   th, td { padding: 9px 10px; } .job { padding: 16px; }
 }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
