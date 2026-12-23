@@ -145,7 +145,7 @@ var COLS = {
   '謄本抵押': ['target', 'order', 'holder', 'type', 'amount', 'date', 'receipt']
 };
 function build(data) {
-  var T = {}, db = { updated: data.updated, sheet: data.sheet || '', byKey: {}, assetByKey: {} };
+  var T = {}, db = { edit: data.edit !== false, updated: data.updated, sheet: data.sheet || '', byKey: {}, assetByKey: {} };
   Object.keys(COLS).forEach(function (n) {
     T[n] = data.tables[n].map(function (r) { var o = {}; COLS[n].forEach(function (c, i) { o[c] = r[i]; }); return o; });
   });
@@ -287,7 +287,21 @@ function fileLink(f) {
 }
 /* 網址帶上登入的帳號，同時登入多個帳號時才不會用錯。 */
 function gUrl(url) { return HOST.email() ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'authuser=' + encodeURIComponent(HOST.email()) : url; }
-function driveLink(f) { return el('a', { href: gUrl('https://drive.google.com/file/d/' + encodeURIComponent(f.file) + '/view'), target: '_blank', rel: 'noopener', text: f.name }); }
+function driveLink(f) { return !DB.edit ? link(f.name, function () { openPdf(f, this); }) : el('a', { href: gUrl('https://drive.google.com/file/d/' + encodeURIComponent(f.file) + '/view'), target: '_blank', rel: 'noopener', text: f.name }); }
+/* 只能查詢的帳號沒有雲端權限，由後端把 PDF 送過來。先開分頁再下載，才不會被擋彈出視窗。 */
+async function openPdf(f, btn) {
+  if (btn.disabled) return;
+  var tab = window.open('', '_blank'), old = btn.parentNode.querySelector('.warn');
+  if (old) old.remove();
+  btn.disabled = true; btn.textContent = f.name + '（開啟中…）';
+  try {
+    var r = await server('getPdf', f.id);
+    var url = URL.createObjectURL(new File([Uint8Array.from(atob(r.base64), function (c) { return c.charCodeAt(0); })], r.name, { type: 'application/pdf' }));
+    if (tab && !tab.closed) tab.location.href = url;
+    else { var a = el('a', { href: url, download: r.name }); document.body.append(a); a.click(); a.remove(); }
+  } catch (e) { if (tab) tab.close(); btn.after(el('span', { class: 'warn small', role: 'alert', style: 'display:block;margin:4px 0', text: reason(e) })); }
+  btn.disabled = false; btn.textContent = f.name;
+}
 function showAsset(id) {
   var a = DB.asset[id];
   if (!a) { go({ name: 'search' }); return; }
@@ -327,10 +341,10 @@ function showProjects() {
   main.append(el('h1', { text: '專案和謄本狀態' }), el('div', { class: 'legend' },
     [['green', '綠', '到齊，1 年內'], ['blue', '藍', '到齊，1 到 3 年'], ['red', '紅', '到齊，超過 3 年'], ['purple', '紫', '只有部分地號'], ['gray', '灰', '沒有謄本']]
       .map(function (x) { return el('span', {}, el('span', { class: 'tag ' + x[0], text: x[1] }), ' ' + x[2]); })),
-    table(['專案', '>地號數', '>有謄本', '最舊一份', '狀態', '雲端資料夾'], DB.projects.map(function (p) {
+    table(['專案', '>地號數', '>有謄本', '最舊一份', '狀態'].concat(DB.edit ? ['雲端資料夾'] : []), DB.projects.map(function (p) {
       var s = projectState(p), have = p.lands.length - p.missing.length;
       return [link(p.title, function () { go({ name: 'project', id: p.id }); }), String(p.lands.length), String(have), p.missing.length && have ? '不齊' : roc(p.oldest),
-        s[1] ? el('span', { class: 'tag ' + s[0], text: s[1] }) : '沒有土地', p.folder ? el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '開啟' }) : ''];
+        s[1] ? el('span', { class: 'tag ' + s[0], text: s[1] }) : '沒有土地', p.folder ? el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '開啟' }) : ''].slice(0, DB.edit ? 6 : 5);
     })), el('p', { class: 'small', text: '點專案看缺哪些地號。狀態照雲端資料夾的分色規則計算，只看土地。' }));
 }
 function showProject(id) {
@@ -877,6 +891,7 @@ function showUpdate() {
 /* ---------- 切換畫面 ---------- */
 var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, update: showUpdate };
 function draw() {
+  if (!DB.edit && (view.name === 'upload' || view.name === 'update')) view = { name: 'search' };
   main.textContent = '';
   VIEWS[view.name]();
   var tab = { asset: 'search', project: 'projects' }[view.name] || view.name;
@@ -895,7 +910,9 @@ HOST.onBack(function (state) { if (!DB || busy) return; view = state && VIEWS[st
 server('getData').then(function (data) {
   document.getElementById('who').textContent = '登入者：' + data.name;
   HOST.ready();
-  DB = build(data); draw();
+  DB = build(data);
+  document.querySelectorAll('[data-go=upload], [data-go=update]').forEach(function (b) { b.hidden = !DB.edit; });
+  draw();
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }));
 });
