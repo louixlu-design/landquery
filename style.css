@@ -61,6 +61,18 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 .fold > .in > :first-child { margin-top: 0; } .fold > .in > :last-child { margin-bottom: 0; }
 .peek { max-height: 560px; overflow: auto; margin: 12px 0; padding: 20px; border: 2px dashed #B9C3BD; border-radius: 8px; background: #F4F6F4; }
 .more { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; margin: 4px 0; font-size: 14px; color: #53605A; }
+.go.line { border: 1px solid #1B5B47; background: #fff; color: #1B5B47; }
+.headline { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; margin-bottom: 12px; } .headline h1 { margin: 0; }
+.rows > .fold { margin: 0; border: 0; border-top: 1px solid #E6EAE7; border-radius: 0; background: none; } .rows > .fold:first-child { border-top: 0; }
+.rows > .fold > summary { min-height: 52px; padding: 8px 4px; } .rows > .fold > summary b { font-size: 16px; } .rows > .fold > summary .hint { flex: none; }
+.rows > .fold > .in { padding: 12px 14px 16px; margin-bottom: 10px; border: 0; border-radius: 8px; background: #F4F6F4; }
+.late { color: #8A1F11; } .under { margin-right: 14px; } .facts { margin: 0 0 4px; } .facts .link { min-height: 0; }
+.story { white-space: pre-wrap; overflow-wrap: anywhere; } .in > .actions { margin: 14px 0; }
+.todoform { margin-top: 12px; } .todoform label, .lab { display: block; font-size: 13px; color: #53605A; } .lab { margin: 12px 0 6px; } .todoform .tabs { margin-bottom: 16px; }
+.todoform textarea { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid #B9C3BD; border-radius: 6px; font: inherit; font-size: 16px; color: #1C2521; }
+.tabs input, .todoform input { min-height: 44px; padding: 0 12px; border: 1px solid #B9C3BD; border-radius: 6px; background: #fff; }
+.toast { position: fixed; left: 50%; bottom: 20px; z-index: 5; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; width: max-content; max-width: calc(100% - 32px); padding: 10px 20px; border-radius: 8px; background: #1C2521; color: #fff; }
+.toast button { min-height: 44px; flex: none; border: 0; background: none; color: #A9DEC8; text-decoration: underline; cursor: pointer; }
 .cards { display: none; }
 .card { display: block; width: 100%; text-align: left; padding: 14px 16px; margin-bottom: 12px; background: #fff; border: 1px solid #D9DFDB; border-radius: 8px; cursor: pointer; color: inherit; }
 .card b { font-size: 17px; } .card div { display: flex; justify-content: space-between; gap: 8px; }
@@ -70,7 +82,7 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
   nav button { padding: 0 6px; font-size: 15px; white-space: nowrap; }
   header { padding: 6px 16px; } main { padding: 20px 16px 32px; } h1 { font-size: 22px; }
   .right { margin-left: 0; width: 100%; justify-content: space-between; }
-  .cards { display: block; } .wide { display: none; } .stats { gap: 12px 28px; } .stats strong { font-size: 20px; }
+  .under { display: block; margin: 0; } .cards { display: block; } .wide { display: none; } .stats { gap: 12px 28px; } .stats strong { font-size: 20px; }
   th, td { padding: 9px 10px; } .job { padding: 16px; }
 }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
