@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window.self) return;
-document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>財產查詢</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
+document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>財產查詢</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
 var DB = null, view = { name: 'search' }, query = { q: '', owner: '', kind: '', state: '' }, busy = false;
 var PING = 0.3025;
@@ -210,7 +210,7 @@ function docTag(iso, words) { var a = age(iso); return el('span', { class: 'tag 
 
 /* ---------- 整理資料 ---------- */
 var COLS = {
-  '專案': ['id', 'name', 'state', 'strategy', 'note', 'folder', 'ask'],
+  '專案': ['id', 'name', 'state', 'strategy', 'note', 'folder', 'ask', 'web'],
   '資產': ['id', 'kind', 'city', 'town', 'section', 'no', 'bno', 'address', 'area', 'zone', 'use', 'status', 'note'],
   '持有明細': ['id', 'asset', 'project', 'contract', 'owner', 'num', 'den', 'held'],
   '所有人': ['id', 'name', 'mask'],
@@ -226,7 +226,7 @@ var COLS = {
   '費用': ['id', 'project', 'vendor', 'amount', 'signed', 'done', 'note', 'kind', 'owner']
 };
 function build(data) {
-  var T = {}, db = { edit: data.edit !== false, updated: data.updated, sheet: data.sheet || '', byKey: {}, assetByKey: {}, T: T, fixed: data.fixed };
+  var T = {}, db = { can: data.can || { owner: true, edit: true, first: true, fin: true, share: true }, updated: data.updated, sheet: data.sheet || '', byKey: {}, assetByKey: {}, T: T, fixed: data.fixed };
   Object.keys(COLS).forEach(function (n) {
     T[n] = data.tables[n].map(function (r) { var o = {}; COLS[n].forEach(function (c, i) { o[c] = r[i]; }); return o; });
   });
@@ -276,7 +276,7 @@ function build(data) {
     p.missing = p.lands.filter(function (a) { return !a.date; });
   });
   db.assets.sort(byPlace);
-  db.owner1 = !!data.todos; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
+  db.prices = data.prices ? data.prices.rows.map(readPrice) : []; db.priceError = data.prices && data.prices.error || ''; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
   db.notes = readNotes(data.notes, data.logs); db.noteError = [data.notes, data.logs].map(function (x) { return x && x.error || ''; }).filter(Boolean).join(' ');
   db.building = data.building ? readBuilding(data.building) : null;
   return db;
@@ -373,7 +373,7 @@ function fileLink(f) {
 }
 /* 網址帶上登入的帳號，同時登入多個帳號時才不會用錯。 */
 function gUrl(url) { return HOST.email() ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'authuser=' + encodeURIComponent(HOST.email()) : url; }
-function driveLink(f) { return !DB.edit ? link(f.name, function () { openPdf(f, this); }) : el('a', { href: gUrl('https://drive.google.com/file/d/' + encodeURIComponent(f.file) + '/view'), target: '_blank', rel: 'noopener', text: f.name }); }
+function driveLink(f) { return !DB.can.owner ? link(f.name, function () { openPdf(f, this); }) : el('a', { href: gUrl('https://drive.google.com/file/d/' + encodeURIComponent(f.file) + '/view'), target: '_blank', rel: 'noopener', text: f.name }); }
 /* 只能查詢的帳號沒有雲端權限，由後端把 PDF 送過來。先開分頁再下載，才不會被擋彈出視窗。 */
 async function openPdf(f, btn) {
   if (btn.disabled) return;
@@ -430,8 +430,8 @@ function onlyRoad(p) { return p.lands.length > 0 && p.lands.length === p.assets.
 function byId(a, b) { return a.id - b.id; }
 var ROAD = '只剩道路';
 function projectGroups() {
-  var by = {}, first = ['進行中', '持有中'];
-  DB.projects.forEach(function (p) { var k = onlyRoad(p) ? ROAD : p.state || '沒填狀態'; (by[k] = by[k] || []).push(p); });
+  var by = {}, first = PROJECT_STATES;
+  DB.projects.forEach(function (p) { var k = stateOf(p); (by[k] = by[k] || []).push(p); });
   function rank(k) { return k === ROAD ? 9 : k === '沒填狀態' ? 8 : first.indexOf(k) >= 0 ? first.indexOf(k) : 5; }
   return Object.keys(by).sort(function (a, b) { return rank(a) - rank(b); }).map(function (k) { return { key: k, items: by[k].sort(byId) }; });
 }
@@ -441,8 +441,8 @@ function showProjects() {
   function paint() {
     var tab = mem.top || 'list';
     body.textContent = '';
-    body.append(pickBar('picks', '要看哪一種', [['list', '專案清單'], ['docs', '謄本狀態']], tab, function (t) { mem.top = t; mem.shown = {}; paint(); }));
-    (tab === 'docs' ? docStates : projectList)(body, mem);
+    body.append(pickBar('picks', '要看哪一種', [['list', '專案清單'], ['docs', '謄本狀態']].concat(DB.can.price ? [['price', '開價紀錄']] : []), tab, function (t) { mem.top = t; mem.shown = {}; paint(); }));
+    if (tab === 'price' && DB.can.price) body.append(priceBlock()); else (tab === 'docs' ? docStates : projectList)(body, mem);
   }
   paint();
 }
@@ -464,7 +464,7 @@ function projectList(body, mem) {
     }
     var groups = projectGroups(), now = groups.filter(function (g) { return g.key === mem.state; })[0] || groups[0];
     if (!now) { out.append(el('p', { text: '還沒有專案。' })); return; }
-    if (now.key === ROAD) card.append(el('p', { class: 'small', text: '每一筆土地的現況都是「通行用」（或分區就是道路用地），而且沒有房屋。' }));
+    if (now.key === ROAD) card.append(el('p', { class: 'small', text: '每一筆土地都是「通行用」或道路用地，而且沒有房屋。不對的話，點進專案可以改狀態。' }));
     card.append(paged(now.items, 'list', row));
     out.append(pickBar('tabs', '專案狀態', groups.map(function (g) { return [g.key, g.key, g.items.length]; }), now.key, function (k) { mem.state = k; mem.shown = {}; draw(); }), card);
   }
@@ -486,7 +486,7 @@ function docStates(body, mem) {
   body.append(el('p', { class: 'small', text: '數字是地號筆數。點專案看是哪幾筆，只剩道路的專案排在最後。' }), out);
   function draw() {
     if (!tabs.length) { out.append(el('p', { text: '還沒有土地。' })); return; }
-    var now = by[mem.doc] && by[mem.doc].length ? mem.doc : tabs[0][0], groups = DB.projects.map(function (p) { return { id: p.id, p: p, title: p.title, road: onlyRoad(p), lands: p.lands.filter(function (a) { return by[now].indexOf(a) >= 0; }) }; });
+    var now = by[mem.doc] && by[mem.doc].length ? mem.doc : tabs[0][0], groups = DB.projects.map(function (p) { return { id: p.id, p: p, title: p.title, road: stateOf(p) === ROAD, lands: p.lands.filter(function (a) { return by[now].indexOf(a) >= 0; }) }; });
     groups.push({ id: 1e9, title: '沒有歸專案', road: false, lands: by[now].filter(function (a) { return !a.projects.length; }) });
     groups = groups.filter(function (g) { return g.lands.length; }).sort(function (a, b) { return a.road - b.road || byId(a, b); });
     out.textContent = '';
@@ -506,22 +506,23 @@ function showProject(id) {
   if (!p) { go({ name: 'projects' }); return; }
   function mine(a) { return a.holds.filter(function (h) { return h.project === p.id; }).reduce(function (s, h) { return s + Number(h.held || 0); }, 0); }
   var land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
-  main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title }), onlyRoad(p) ? el('p', { class: 'small', text: ROAD }) : '',
-    p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), p.strategy ? stat('定位', p.strategy) : '') : '');
+  main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title, style: 'margin-bottom:4px' }), stateLine(p),
+    p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), stat('使用分區', zoneText(p, mine)), stat('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填'), p.strategy ? stat('定位', p.strategy) : '') : '');
+  main.append(projectTodos(p));
   main.append(el('div', {},
+    projectPrices(p), projectNotes(p),
     fold('地號和面積', p.assets.length + ' 筆', function () {
       return p.assets.length ? list('asset', ['標的', '>總面積 ㎡', '>本專案持有 ㎡', '>坪', '謄本日期'], p.assets, function (a) {
         return [link(a.title, function () { go({ name: 'asset', id: a.id }); }), m2(a.area), m2(mine(a)), ping(mine(a)), a.kind === '車輛' ? '' : docTag(a.date)];
       }) : el('p', { text: '這個專案在 Access 沒有持有明細。' });
     }),
-    projectTodos(p), projectNotes(p),
-    projectMoney(p),
+    DB.can.fin ? projectMoney(p) : '',
     fold('謄本和檔案', files.length + ' 份' + (p.missing.length ? '，缺 ' + p.missing.length + ' 筆' : ''), function () {
       return [p.missing.length ? el('p', { text: '缺謄本的地號：' + p.missing.map(function (a) { return a.title; }).join('、') }) : '',
         files.length ? list('file', ['檔名', '類型'], files, function (f) { return [fileLink(f), f.type]; }) : el('p', { text: '雲端沒有檔案。' }),
         p.folder ? el('p', {}, el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '打開雲端資料夾' })) : ''];
     }),
-    DB.edit ? fold('對外分享', '', function () { return shareBox(p); }) : ''));
+    DB.can.share ? fold('對外分享', '', function () { return shareBox(p); }) : ''));
 }
 
 /* ---------- 資產負債 ---------- */
@@ -1050,7 +1051,7 @@ function noteRow(n, opt) {
 function noteBody(n, opt) {
   var urls = n.urls.split(/\s+/).filter(function (u) { return /^https?:\/\//.test(u); }), ids = photoIds(n.urls + ' ' + n.pics), dirs = urls.map(function (u) { return (/\/folders\/([\w-]{20,})/.exec(u) || [])[1]; }).filter(Boolean);
   var rest = urls.filter(function (u) { return !photoIds(u).length && n.text.indexOf(u) < 0; }), more = el('div', {});
-  if (dirs.length && opt.pid) folderPics(dirs, opt.pid, more, n.id);
+  if (dirs.length && opt.pid && DB.can.build) folderPics(dirs, opt.pid, more, n.id);
   return [opt.group && n.group && n.group !== n.title ? el('p', { class: 'small', text: n.group }) : '', n.text ? words(n.text) : el('p', { class: 'small', text: '沒有內容。' }),
     n.kind ? fact('類別', n.kind) : '', n.money ? fact('金額', [fmt(n.money, 0) + ' 元', n.cost, n.firm, n.booked === '是' ? '已入帳' : '還沒入帳'].filter(Boolean).join('，')) : '',
     rest.length ? el('div', {}, rest.map(function (u) { return el('p', {}, words(u)); })) : '',
@@ -1086,7 +1087,7 @@ function noteFold(items, key, opt) {
   return fold('Notion 說明', DB.noteError ? '讀不出來' : items.length + ' 筆', function () { return noteBlock(items, key, opt); }, opt);
 }
 function projectNotes(p) {
-  if (!DB.owner1) return '';
+  if (!DB.can.note) return '';
   var mine = DB.notes.filter(function (n) { return n.on === '專案' && n.pids.indexOf(String(p.id)) >= 0; });
   return noteFold(mine, 'notes', { group: mine.some(function (n) { return n.group !== mine[0].group; }) });
 }
@@ -1114,8 +1115,8 @@ function showTodos() {
       body.append(el('p', { role: 'status', text: hit.length ? '找到 ' + hit.length + ' 筆' : '找不到，換個字試試。' }), hit.length ? el('div', { class: 'job', style: 'margin:0' }, todoList('hit', hit)) : '');
       return;
     }
-    var g = todoGroups(), now = inside ? 'projects' : home.tab || 'projects', people = contactGroup(), live = groups.filter(function (x) { return x.open; }), notes = looseNotes(live);
-    var tabs = [['projects', '專案', live.length, '沒有未完成的待辦。'], ['now', '該處理', g.now.length, '今天沒有要處理的。'], ['next', '之後', g.next.length, '沒有排在之後的。'], ['none', '沒排日期', g.none.length, '都排好日期了。'], ['done', '已完成', g.done.length, '還沒有。'], ['people', '人脈', people.due, '還沒有人脈。'], ['notes', '筆記', notes.length, '還沒有筆記。']];
+    var g = todoGroups(), now = inside ? 'projects' : home.tab === 'notes' && !DB.can.note ? 'projects' : home.tab || 'projects', people = contactGroup(), live = groups.filter(function (x) { return x.open; }), notes = looseNotes(live);
+    var tabs = [['projects', '專案', live.length, '沒有未完成的待辦。'], ['now', '該處理', g.now.length, '今天沒有要處理的。'], ['next', '之後', g.next.length, '沒有排在之後的。'], ['none', '沒排日期', g.none.length, '都排好日期了。'], ['done', '已完成', g.done.length, '還沒有。'], ['people', '人脈', people.due, '還沒有人脈。'], ['notes', '筆記', notes.length, '還沒有筆記。']].filter(function (o) { return o[0] !== 'notes' || DB.can.note; });
     body.append(el('div', { class: 'picks', role: 'group', 'aria-label': '要看哪一種' }, tabs.map(function (o) {
       return el('button', { type: 'button', 'aria-pressed': String(o[0] === now), on: { click: function () { home.tab = o[0]; home.shown = {}; if (inside) go({ name: 'todos' }); else paint(); } } }, el('span', { text: o[1] }), ' ', el('span', { class: 'count', text: String(o[2]) }));
     })));
@@ -1142,14 +1143,14 @@ function newTodo(close, pid, group) {
   save.addEventListener('click', function () { sendTodo(save, warn, function () { return server('addTodo', { name: name.value, note: note.value, date: date.value, project: group ? '' : project.value, group: group || '' }); }, '加好了：' + name.value.trim()); });
   return el('div', { class: 'job', style: 'margin:0 0 16px' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), group ? el('div', { class: 'small', style: 'align-self:end;padding-bottom:12px', text: '專案：' + group }) : el('label', {}, '專案', project), el('label', {}, '哪天處理（清空就是不排）', date), el('label', { class: 'grow' }, '現在的狀況', note)), warn, el('div', { class: 'actions' }, save, link('取消', close)));
 }
-/* 專案頁的待辦：上級項目也在這裡的，收在上級底下。 */
+/* 專案頁的待辦：未完成的直接列出來，已完成的收在下面。上級項目也在這裡的，收在上級底下。 */
 function projectTodos(p) {
-  if (!DB.owner1) return '';
+  if (!DB.can.todo) return '';
   var mine = DB.todos.filter(function (t) { return t.pids.indexOf(p.id) >= 0; }), open = mine.filter(function (t) { return t.open; });
-  return fold('待辦', DB.todoError ? '讀不出來' : open.length ? '未完成 ' + open.length + ' 筆' : '沒有未完成的', function () {
-    var add = el('div', {}), btn = link('新增一筆', function () { add.textContent = ''; add.append(newTodo(function () { add.textContent = ''; }, p.id)); add.querySelector('input').focus(); }), rest = openAndDone(mine, 'todo');
-    return [rest[0], add, DB.todoError ? '' : btn, rest[1]];
-  });
+  var head = '待辦' + (open.length ? '（未完成 ' + open.length + '）' : ''), add = el('div', {}), rest = DB.todoError ? null : openAndDone(mine, 'todo');
+  if (!rest) return el('div', { class: 'job todos' }, el('h2', { text: '待辦' }), el('p', { class: 'warn', text: '待辦讀不出來：' + DB.todoError }));
+  var btn = link('新增一筆', function () { add.textContent = ''; add.append(newTodo(function () { add.textContent = ''; }, p.id)); add.querySelector('input').focus(); });
+  return el('div', { class: 'job todos' }, el('div', { class: 'inside' }, el('h2', { text: head }), btn), add, rest);
 }
 /* ---------- 人脈 ---------- */
 var CONTACT_COLS = ['id', 'name', 'role', 'org', 'phone', 'area', 'projects', 'group', 'target', 'need', 'now', 'last', 'next', 'often', 'gap', 'story', 'notion'];
@@ -1434,6 +1435,152 @@ function newCheck(pid, stages, stage, close) {
   var name = el('input', { type: 'text', maxlength: 60, placeholder: '例如：頂樓排水測試' }), should = el('input', { type: 'text', maxlength: 300, placeholder: '可以不填' }), pick = el('select', {}, stages.map(function (s) { return el('option', { value: s, selected: s === stage, text: s }); })), save = el('button', { type: 'button', class: 'go', text: '存起來' }), warn = el('div', {});
   save.addEventListener('click', function () { seen().stage = pick.value; seen().tab = 'check'; sendBuild(save, warn, function () { return server('addCheck', { project: pid, stage: pick.value, name: name.value, should: should.value }); }, '加好了：' + name.value.trim()); });
   return el('div', { class: 'job', style: 'margin:0 0 16px' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要查什麼', name), el('label', {}, '階段', pick), el('label', { class: 'grow' }, '應做到什麼', should)), warn, el('div', { class: 'actions' }, save, link('取消', close)));
+}
+/* ---------- 專案狀態 ---------- */
+var PROJECT_STATES = ['進行中', '持有中', '洽談中', '出售中', '已售出', '只剩道路'];
+/* 網頁改過的優先；沒改過的，全部是路就算只剩道路，其他照 Access。 */
+function stateOf(p) { return p.web || (onlyRoad(p) ? ROAD : p.state || '沒填狀態'); }
+/* 存好之後換掉畫面上的資料，重畫，捲動位置留著。 */
+async function sendJob(button, warn, job, done, text, undo) {
+  if (busy) return;
+  busy = true; if (button) button.disabled = true;
+  if (warn) warn.textContent = '';
+  try {
+    done(await job());
+    busy = false; view.scroll = window.scrollY; draw();
+    toast(text, undo || null);
+  } catch (e) {
+    busy = false; if (button) button.disabled = false;
+    if (warn) warn.append(el('p', { class: 'warn', role: 'alert', text: reason(e) })); else toast('沒有存成功：' + reason(e));
+  }
+}
+function setState(p, state, warn, quiet) {
+  var was = p.web;
+  sendJob(null, warn, function () { return server('setProjectState', p.id, was, state); }, function (v) { p.web = v; }, p.title + '：' + (state || '照原本的'), quiet ? null : function () { setState(p, was, null, true); });
+}
+function stateLine(p) {
+  var box = el('div', {}), warn = el('div', {}), line = el('p', { class: 'state' }, '狀態：', el('b', { text: stateOf(p) }));
+  if (!DB.can.edit) return line;
+  var btn = el('button', { type: 'button', class: 'link', text: '改狀態', 'aria-expanded': 'false' });
+  btn.addEventListener('click', function () {
+    var on = !box.firstChild; box.textContent = warn.textContent = ''; btn.setAttribute('aria-expanded', String(on)); btn.textContent = on ? '取消' : '改狀態';
+    if (!on) return;
+    box.append(pickBar('tabs', '改成哪一種狀態', PROJECT_STATES.map(function (s) { return [s, s]; }), stateOf(p), function (s) { if (s === p.web) btn.click(); else setState(p, s, warn); }),
+      el('p', { class: 'small' }, '在這裡改的，之後更新 Access 不會蓋掉。Access 裡是「' + (p.state || '沒填') + '」。', p.web ? link('改回照 Access', function () { setState(p, '', warn); }) : ''));
+  });
+  line.append(' ', btn);
+  return el('div', {}, line, box, warn);
+}
+/* 使用分區：照持有面積由大到小，沒填的要講。mine 是這個專案持有的面積。 */
+function zoneText(p, mine) {
+  var by = {}, none = 0;
+  p.lands.forEach(function (a) { var k = [a.zone, a.use].filter(Boolean).join(' '); if (k) by[k] = (by[k] || 0) + mine(a); else none++; });
+  var names = Object.keys(by).sort(function (a, b) { return by[b] - by[a]; });
+  return names.length ? names.slice(0, 2).join('、') + (names.length > 2 ? ' 等 ' + names.length + ' 種' : '') + (none ? '（' + none + ' 筆未填）' : '') : '未填';
+}
+function perPing(n) { return fmt(Math.round(n / 100) / 100, 2).replace(/\.?0+$/, '') + ' 萬'; }
+
+/* ---------- 開價紀錄（要有權限才看得到，後端也會擋） ---------- */
+var PRICE_COLS = ['id', 'project', 'date', 'from', 'who', 'price', 'note', 'stamp'], PRICE_FROM = ['我開的', '別人開的'];
+function readPrice(row) { var x = {}; PRICE_COLS.forEach(function (c, i) { x[c] = row[i]; }); return x; }
+function putPrice(row) { var x = readPrice(row), i = DB.prices.findIndex(function (y) { return y.id === x.id; }); if (i < 0) DB.prices.push(x); else DB.prices[i] = x; }
+/* 新的在前；同一天照存進去的先後，後存的在前。 */
+function livePrices(p) {
+  return DB.prices.filter(function (x) { return PRICE_FROM.indexOf(x.from) >= 0 && (!p || x.project === p.id); })
+    .sort(function (a, b) { return a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.stamp < b.stamp ? 1 : a.stamp > b.stamp ? -1 : 0; });
+}
+function priceRow(x, all) {
+  var p = DB.project[x.project];
+  return fold(all && p ? p.title : x.who, [el('span', { class: 'under', text: all ? x.who : '' }), el('b', { text: perPing(x.price) }), ' ' + shortDate(x.date)], function () {
+    var warn = el('div', {});
+    return [fact('對象', x.who), fact('每坪', fmt(x.price, 0) + ' 元，' + x.from), fact('日期', x.date.replace(/-/g, '/')), x.note ? fact('備註', x.note) : '',
+      el('div', { class: 'actions' }, all && p ? link('看這個專案', function () { go({ name: 'project', id: p.id }); }) : '',
+        link('填錯了，作廢', function () { sendJob(null, warn, function () { return server('voidPrice', x.id, false); }, putPrice, '作廢了：' + x.who + ' ' + perPing(x.price), function () { sendJob(null, null, function () { return server('voidPrice', x.id, true); }, putPrice, '改回來了'); }); })), warn];
+  }, { free: true, one: true });
+}
+function newPrice(p, from, close) {
+  var date = el('input', { type: 'date', max: later(0) }), who = el('input', { type: 'text', maxlength: 50, placeholder: '例如：陳先生（仲介）' }), price = el('input', { type: 'text', inputmode: 'decimal', maxlength: 10, placeholder: '例如：18' }), note = el('input', { type: 'text', maxlength: 300, placeholder: '可以不填' });
+  var kind = el('select', {}, PRICE_FROM.map(function (k) { return el('option', { value: k, selected: k === from, text: k }); })), project = p ? null : el('select', {}, el('option', { value: '', text: '請選' }), DB.projects.map(function (x) { return el('option', { value: String(x.id), text: x.title }); }));
+  var save = el('button', { type: 'button', class: 'go', text: '存起來' }), warn = el('div', {});
+  date.value = later(0);
+  save.addEventListener('click', function () {
+    var n = Number(price.value.replace(/[,萬\s]/g, '')), id = p ? p.id : Number(project.value);
+    warn.textContent = '';
+    if (!id || !who.value.trim() || !(n > 0)) { warn.append(el('p', { class: 'warn', role: 'alert', text: !id ? '請選專案。' : !who.value.trim() ? '請填對象。' : '請填每坪多少萬，例如 18。' })); return; }
+    sendJob(save, warn, function () { return server('addPrice', { project: id, date: date.value, from: kind.value, who: who.value, price: Math.round(n * 10000), note: note.value }); }, putPrice, '記好了：' + who.value.trim() + ' ' + perPing(n * 10000));
+  });
+  return el('div', { class: 'newprice' }, el('div', { class: 'form', style: 'margin-top:0' }, p ? '' : el('label', {}, '專案', project), el('label', {}, '誰開的', kind), el('label', {}, '日期', date), el('label', {}, '對象', who), el('label', {}, '每坪（萬）', price), el('label', { class: 'grow' }, '備註', note)), warn, el('div', { class: 'actions' }, save, link('取消', close)));
+}
+/* 上排選我開的或別人開的，下面列表。p 沒給就是全部專案，可以搜尋。 */
+function priceBlock(p) {
+  var mem = seen(), key = p ? 'price' : 'prices', top = el('div', {}), out = el('div', {}), box = p ? null : el('input', { type: 'search', autocomplete: 'off', placeholder: '例如：東海段、仲介姓名' });
+  if (DB.priceError) return el('p', { class: 'warn', text: '開價紀錄讀不出來：' + DB.priceError });
+  var add = link('新增一筆開價', function () { var on = !top.firstChild; top.textContent = ''; if (on) { top.append(newPrice(p, mem.from || PRICE_FROM[0], function () { top.textContent = ''; })); top.querySelector('input[type=text]').focus(); } });
+  function paint() {
+    var words = p ? [] : norm(query.price || '').trim().split(/\s+/).filter(Boolean), all = livePrices(p).filter(function (x) {
+      var q = DB.project[x.project], hay = norm([q ? q.title + ' ' + q.name : '', x.who, x.note, x.date.replace(/-/g, '/'), perPing(x.price)].join(' '));
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    var now = PRICE_FROM.indexOf(mem.from) >= 0 ? mem.from : PRICE_FROM[0], some = all.filter(function (x) { return x.from === now; });
+    out.textContent = '';
+    out.append(pickBar('tabs', '誰開的價', PRICE_FROM.map(function (k) { return [k, k, all.filter(function (x) { return x.from === k; }).length]; }), now, function (k) { mem.from = k; delete mem.shown[key]; paint(); }),
+      some.length ? paged(some, key, function (x) { return priceRow(x, !p); }) : el('p', { text: words.length ? '找不到，換個字試試。' : '還沒有紀錄。' }));
+  }
+  if (box) { box.value = query.price || ''; box.addEventListener('input', function () { query.price = box.value; delete mem.shown[key]; paint(); }); }
+  paint();
+  return el('div', p ? {} : { class: 'job', style: 'margin:0' }, box ? el('div', { class: 'filters', style: 'margin-top:0' }, el('label', {}, '找開價（專案、對象、備註）', box)) : '', add, top, out);
+}
+function projectPrices(p) {
+  if (!DB.can.price) return '';
+  var mine = livePrices(p).filter(function (x) { return x.from === PRICE_FROM[0]; })[0], n = livePrices(p).length;
+  return fold('開價紀錄', DB.priceError ? '讀不出來' : mine ? '最近 ' + perPing(mine.price) + '，' + shortDate(mine.date) : n ? n + ' 筆' : '還沒有', function () {
+    return [priceBlock(p), link('查全部專案的開價', function () { var k = ['projects', undefined, undefined].join('|'); (SEEN[k] = SEEN[k] || { open: null, shown: {} }).top = 'price'; go({ name: 'projects' }); })];
+  });
+}
+/* ---------- 權限（只有主人看得到，後端也會擋） ---------- */
+var CAN = [['edit', '修改資料', '改專案狀態。上傳謄本要連「一類謄本」一起開，更新 Access 要連「資產負債」一起開'], ['first', '一類謄本', '關掉就看不到第一類，只剩第二類'], ['fin', '資產負債', '借款、抵押設定、買進合約、費用、現金流'], ['todo', '待辦與人脈', '看和修改'],
+  ['build', '建案', '查核、缺失、請款、照片，看和修改'], ['note', '筆記與說明', 'Notion 說明、工作日誌、個人筆記。個人筆記放在「待辦」裡，要連待辦一起開才看得到'], ['price', '開價紀錄', '看、新增、作廢'], ['share', '對外分享', '產生和停用給仲介、銀行的網址，看登入紀錄']];
+/* 各畫面要哪些權限；沒開的選單不出現，網址也進不去。 */
+var GATE = { upload: ['edit', 'first'], update: ['edit', 'fin'], shares: ['share'], finance: ['fin'], loan: ['fin'], todos: ['todo'], building: ['build'], access: ['owner'] };
+function allowed(name) { return (GATE[name] || []).every(function (k) { return DB.can[k]; }); }
+function showAccess() {
+  var body = el('div', {}, el('p', { role: 'status', text: '讀取中…' })), top = el('div', {}), mem = seen(), working = false;
+  var add = el('button', { type: 'button', class: 'go line', text: '加一個人', 'aria-expanded': 'false' });
+  add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on) { top.append(form()); top.querySelector('input').focus(); } });
+  main.append(el('div', { class: 'headline' }, el('h1', { text: '權限' }), el('div', { class: 'actions' }, add)),
+    el('p', { class: 'small', text: '按一下就開或關，馬上生效。對方已經打開的畫面要重新整理才會變，但關掉的功能當下就不能再用。你自己固定全開，不會列在這裡。' }), top, body);
+  function form() {
+    var email = el('input', { type: 'email', maxlength: 80, autocomplete: 'off', placeholder: '對方的 Gmail' }), name = el('input', { type: 'text', maxlength: 20 }), ok = el('button', { type: 'button', class: 'go', text: '加進名單' }), warn = el('div', {});
+    ok.addEventListener('click', function () { send(ok, warn, ['addAccess', email.value, name.value], name.value.trim() + ' 加好了，現在只能查詢。', function () { add.click(); }); });
+    return el('div', { class: 'job', style: 'margin:0 0 16px' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, 'Google 信箱', email), el('label', {}, '姓名', name), ok), warn,
+      el('p', {}, el('b', { text: '新帳號還要多做一次：' }), 'Google Auth Platform → 目標對象 → 測試使用者，加同一個信箱，「儲存」要按兩次。沒加的話，對方登入會被 Google 擋下來。'));
+  }
+  async function send(button, warn, args, text, done) {
+    if (working) return;
+    working = true; button.disabled = true; warn.textContent = '';
+    try { var d = await server.apply(null, args); if (done) done(); draw(d); toast(text); }
+    catch (e) { button.disabled = false; warn.append(el('p', { class: 'warn', role: 'alert', text: '沒有改成功：' + reason(e) })); }
+    working = false;
+  }
+  function toggle(p, key, label, hint, on, warn, off) {
+    var b = el('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(on), disabled: off }, el('span', { class: 'what' }, el('b', { text: label }), el('span', { class: 'small', text: hint })), el('span', { class: 'knob', text: on ? '開' : '關' }));
+    b.addEventListener('click', function () { send(b, warn, ['saveAccess', p.email, key, !on], p.name + '：' + label + (on ? '關掉了' : '打開了')); });
+    return b;
+  }
+  function draw(d) {
+    body.textContent = '';
+    body.append(d.people.length ? el('div', { class: 'job', style: 'margin:0' }, paged(d.people, 'people', function (p) {
+      var n = CAN.filter(function (c) { return p.can[c[0]]; }).length;
+      return fold(p.name || p.email, p.on ? n === CAN.length ? '全部打開' : n ? '開了 ' + n + ' 項，共 ' + CAN.length + ' 項' : '只能查詢' : el('span', { class: 'tag red', text: '已停用' }), function () {
+        var warn = el('div', {});
+        return [el('p', { class: 'small', text: p.email }), warn, el('div', { class: 'switches' }, toggle(p, 'on', '整個帳號', p.on ? '能登入，查詢地號、專案和二類謄本' : '不能登入。下面的設定會留著', p.on, warn), CAN.map(function (c) { return toggle(p, c[0], c[1], c[2], p.can[c[0]], warn, !p.on); }))];
+      }, { open: d.people.length === 1 || mem.open === (p.name || p.email) });
+    })) : el('p', { text: '名單是空的，現在只有你能進來。' }),
+      el('div', { style: 'margin-top:28px' }, fold('修改紀錄', d.log.length ? '最近 ' + slash(d.log[0].at) : '還沒有', function () {
+        return d.log.length ? list('accesslog', ['時間', '對象', '改了什麼', '誰改的'], d.log, function (r) { return [slash(r.at), r.who.replace(/（[^（]*@[^）]*）$/, ''), r.what, r.by]; }) : el('p', { text: '還沒有改過。' });
+      }, { free: true })));
+  }
+  server('listAccess').then(draw).catch(function (e) { body.textContent = ''; body.append(el('p', { class: 'warn', text: reason(e) })); });
 }
 
 /* ---------- 上傳謄本 ---------- */
@@ -1866,7 +2013,7 @@ function showUpload() {
           catch (e) { msg.textContent = reason(e); remove.disabled = false; }
           busy = false;
         });
-        return [driveLink(f), DB.project[f.project] ? DB.project[f.project].title : '', f.by, [el('a', { href: gUrl('https://drive.google.com/uc?export=download&id=' + encodeURIComponent(f.file)), target: '_blank', rel: 'noopener', text: '下載' }), ' ', remove, ' ', msg]];
+        return [driveLink(f), DB.project[f.project] ? DB.project[f.project].title : '', f.by, [DB.can.owner ? el('a', { href: gUrl('https://drive.google.com/uc?export=download&id=' + encodeURIComponent(f.file)), target: '_blank', rel: 'noopener', text: '下載' }) : '', ' ', remove, ' ', msg]];
       })]; }));
   }
 }
@@ -1881,7 +2028,7 @@ function fromAccess(db) {
   function num(v) { return v === null || v === undefined || v === '' ? '' : Number(v); }
   var kind = map('資產類別', '資產別ID', '資產別'), plan = map('策略定位表', '策略定位ID', '名稱'), deal = map('取得合約', '合約ID'), cost = map('費用類別表', '費用類別ID', '名稱');
   var T = {
-    '專案': rows('專案主表').map(function (r) { return [r['專案ID'], r['專案名稱'], r['專案狀態'], plan[r['策略定位ID']], r['備註'], '', num(r['每坪開價'])]; }),
+    '專案': rows('專案主表').map(function (r) { return [r['專案ID'], r['專案名稱'], r['專案狀態'], plan[r['策略定位ID']], r['備註'], '', num(r['每坪開價']), '']; }),
     '資產': rows('資產').map(function (r) { return [r['資產ID'], kind[r['資產別ID']], r['縣市'], r['鄉鎮市區'], r['地段'], r['地號'], '', r['座落地址'], num(r['總面積']), r['使用分區'], r['使用地類別'], r['現況狀態'], r['備註']]; }),
     '持有明細': rows('合約土地').map(function (r) { var c = deal[r['合約ID']] || {}; return [r['明細ID'], r['土地ID'], c['專案ID'], c['合約編號'], r['所有人ID'], num(r['分子']), num(r['分母']), num(r['取得面積'])]; }),
     '所有人': rows('所有人').map(function (r) { return [r['所有人ID'], r['姓名'], r['遮罩姓名']]; }),
@@ -1978,10 +2125,9 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, loan: function () { showLoan(view.id); }, update: showUpdate };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, loan: function () { showLoan(view.id); }, update: showUpdate, access: showAccess };
 function draw() {
-  if (!DB.edit && (view.name === 'upload' || view.name === 'update' || view.name === 'shares')) view = { name: 'search' };
-  if (!DB.owner1 && view.name === 'todos' || !DB.building && view.name === 'building') view = { name: 'search' };
+  if (!allowed(view.name)) view = { name: 'search' };
   main.textContent = '';
   VIEWS[view.name]();
   var tab = { asset: 'search', project: 'projects', loan: 'finance' }[view.name] || view.name;
@@ -2003,8 +2149,7 @@ server('getData').then(function (data) {
   document.getElementById('who').textContent = '登入者：' + data.name;
   HOST.ready();
   DB = build(data);
-  document.querySelectorAll('[data-go=upload], [data-go=update], [data-go=shares]').forEach(function (b) { b.hidden = !DB.edit; });
-  document.querySelector('[data-go=todos]').hidden = !DB.owner1; document.querySelector('[data-go=building]').hidden = !DB.building;
+  document.querySelectorAll('[data-go]').forEach(function (b) { b.hidden = !allowed(b.dataset.go); });
   draw(); mark('資料讀完');
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }), el('button', { type: 'button', class: 'go', text: '再試一次', on: { click: function () { location.reload(); } } }));

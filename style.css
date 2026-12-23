@@ -70,6 +70,13 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 /* 建案 */
 .fact { margin: 0 0 8px; overflow-wrap: anywhere; } .fact > span:first-child { margin-right: 10px; font-size: 14px; color: #53605A; } .what { margin-right: 14px; } .go:disabled { opacity: .45; cursor: default; }
 .rows .rows > .fold > .in { background: #fff; }
+select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
+.todos { margin-bottom: 28px; } .todos > .fold, .todos .more + .fold { margin-top: 16px; }
+.switches { display: grid; gap: 0 28px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 8px 0; border: 0; border-bottom: 1px solid #D9DFDB; background: none; color: inherit; text-align: left; cursor: pointer; }
+.switch .what { display: grid; } .switch:disabled { cursor: default; opacity: .55; }
+.knob { flex: none; width: 64px; padding: 4px 0; border: 1px solid #8A9690; border-radius: 6px; background: #fff; text-align: center; }
+.switch[aria-checked=true] .knob { border-color: #1B5B47; background: #1B5B47; color: #fff; font-weight: 700; }
 .story { white-space: pre-wrap; overflow-wrap: anywhere; } .in > .actions { margin: 14px 0; }
 .picks { display: flex; gap: 8px; margin: 18px 0 14px; }
 .picks button { min-height: 48px; padding: 4px 18px; border: 0; border-radius: 6px; background: #E4E7E5; color: #424B46; font-size: 16px; white-space: nowrap; cursor: pointer; } .picks .count { font-variant-numeric: tabular-nums; }
@@ -77,8 +84,10 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 /* 專案列表的一列 */
 .prow { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 8px 4px; border: 0; border-top: 1px solid #E6EAE7; background: none; text-align: left; cursor: pointer; } .prow:first-child { border-top: 0; } .prow:hover { background: #F8FAF8; }
 .prow b { font-size: 16px; } .prow .hint { display: flex; flex: none; gap: 14px; margin-left: auto; font-size: 14px; color: #53605A; font-variant-numeric: tabular-nums; } .prow::after { content: '›'; color: #1B5B47; font-size: 20px; }
+.state { margin: 0 0 16px; } .newprice { margin: 8px 0 20px; padding: 16px; background: #F4F7F5; border-radius: 6px; }
 .inside { display: flex; justify-content: space-between; gap: 12px; } .inside + h2 { margin: 8px 0 0; font-size: 19px; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 14px; color: #53605A; } .pager .go { margin: 0; } .pager .go:disabled { opacity: .4; cursor: default; }
+.pager + .fold { margin-top: 16px; }
 .pager .go { white-space: nowrap; }
 .pics { display: grid; grid-template-columns: repeat(3, minmax(0, 200px)); gap: 10px; margin: 4px 0 10px; }
 .pic { display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; padding: 4px; overflow: hidden; border: 1px solid #D9DFDB; border-radius: 6px; background: #EEF1EF; color: #53605A; font-size: 13px; cursor: zoom-in; }
@@ -96,12 +105,13 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 .card b { font-size: 17px; } .card div { display: flex; justify-content: space-between; gap: 8px; }
 [hidden] { display: none !important; }
 @media (max-width: 700px) {
-  nav { width: 100%; gap: 0; justify-content: space-between; overflow-x: auto; }
-  nav button { padding: 0 6px; font-size: 15px; white-space: nowrap; }
+  nav, .picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.8em, 1fr)); }
+  nav { width: 100%; gap: 0; font-size: 15px; }
+  nav button { padding: 0 2px; white-space: nowrap; }
   header { padding: 6px 16px; } main { padding: 20px 16px 32px; } h1 { font-size: 22px; }
   .right { margin-left: 0; width: 100%; justify-content: space-between; }
   .under { display: block; margin: 0; } .cards { display: block; } .wide { display: none; } .stats { gap: 12px 28px; } .stats strong { font-size: 20px; }
-  .picks { gap: 5px; } .picks button { flex: 1 1 auto; min-width: 0; padding: 5px 3px; font-size: 14px; } .picks button span { display: block; }
+  .picks { gap: 5px; font-size: 14px; } .picks button { min-width: 0; padding: 5px 3px; font-size: 14px; } .picks button span { display: block; }
   .pics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bigpic { height: 58vh; } .bigpic img { max-height: 58vh; }
   .what { display: block; margin: 0; } .tabs button .count { display: inline; }
   th, td { padding: 9px 10px; } .job { padding: 16px; }
