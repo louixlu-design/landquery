@@ -12,6 +12,15 @@ var HOST = (function () {
   // LINE、FB 這類程式裡的瀏覽器，Google 不給登入
   var inside = /\bLine\//i.test(navigator.userAgent) ? 'LINE' : /FBAN|FBAV|FB_IAB|Instagram|MicroMessenger/i.test(navigator.userAgent) ? '這個程式' : '';
 
+  // 手機上不跳 Google 的自動登入小視窗，只留按鈕：少載一個框，也少一個可能讓分頁當掉的地方
+  var phone = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform);
+  /* 記下走到哪一步。分頁當掉時不會有 pagehide，下次打開就知道上次停在哪裡。 */
+  var last = '';
+  try { var old = JSON.parse(localStorage.getItem('step') || 'null'); if (old && !old.end) last = old.at + ' 停在「' + old.step + '」'; } catch (e) { /* 讀不到就算了 */ }
+  function step(name) { try { localStorage.setItem('step', JSON.stringify({ step: name, at: new Date().toLocaleTimeString('zh-TW', { hour12: false }) })); } catch (e) { /* 存不了就算了 */ } }
+  window.addEventListener('pagehide', function () { try { var s = JSON.parse(localStorage.getItem('step') || 'null'); if (s) { s.end = true; localStorage.setItem('step', JSON.stringify(s)); } } catch (e) { /* 同上 */ } });
+  step('打開封面');
+
   function read(jwt) {
     var b = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
     return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b), function (c) { return c.charCodeAt(0); })));
@@ -37,16 +46,17 @@ var HOST = (function () {
         var box = front || el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '財產查詢' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot));
         if (!front) document.body.append(box);
         function done(r) {
-          token = r.credential; claims = read(token);
+          token = r.credential; claims = read(token); step('登入成功');
+          id.cancel();
           spot.remove(); cover = null; waiting = null;
           // 第一次讀資料要等幾秒，封面留著講清楚，不要讓人以為當掉
           if (front) { front.querySelector('.note').textContent = '登入成功，正在讀取資料。大約要 10 秒，請不要關掉。'; loading = front; } else box.remove();
           ok();
         }
         HOST.done = done;
-        if (!started) { started = true; id.initialize({ client_id: CFG.clientId, callback: function (r) { HOST.done(r); }, auto_select: true, cancel_on_tap_outside: false }); }
+        if (!started) { started = true; id.initialize({ client_id: CFG.clientId, callback: function (r) { HOST.done(r); }, auto_select: !phone, cancel_on_tap_outside: false }); }
         id.renderButton(spot, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with', locale: 'zh_TW' });
-        id.prompt();
+        if (!phone) id.prompt();
       });
     });
     waiting.catch(function () { waiting = null; });
@@ -84,6 +94,7 @@ var HOST = (function () {
   }
   async function call(fn, args) {
     if (!valid()) await signIn(token ? '登入時間到了，請再登入一次。剛才的內容還在。' : '');
+    if (fn === 'getData') args = [{ last: last, device: navigator.userAgent }];
     var out = await send(fn, args);
     if (out.login) { token = ''; await signIn('登入已失效，請再登入一次。'); out = await send(fn, args); }
     if (out.denied) { var who = claims.email; google.accounts.id.disableAutoSelect(); token = ''; await signIn(who + ' 不能使用本系統，請換名單上的帳號。'); return call(fn, args); }
@@ -92,6 +103,7 @@ var HOST = (function () {
   }
   return {
     call: call,
+    step: step,
     go: function (now, next) { history.replaceState(now, ''); history.pushState(next, ''); },
     onBack: function (fn) { window.addEventListener('popstate', function (e) { fn(e.state); }); },
     readerUrl: function () { return Promise.resolve('access-reader.js'); },
@@ -1975,7 +1987,9 @@ function draw() {
   var tab = { asset: 'search', project: 'projects', loan: 'finance' }[view.name] || view.name;
   document.querySelectorAll('[data-go]').forEach(function (b) { if (b.dataset.go === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   window.scrollTo(0, view.scroll || 0);
+  mark('看' + (main.querySelector('h1') || {}).textContent);
 }
+function mark(name) { if (HOST.step) HOST.step(name); }
 function go(next) {
   if (!DB || busy) return;
   view.scroll = window.scrollY;
@@ -1991,7 +2005,7 @@ server('getData').then(function (data) {
   DB = build(data);
   document.querySelectorAll('[data-go=upload], [data-go=update], [data-go=shares]').forEach(function (b) { b.hidden = !DB.edit; });
   document.querySelector('[data-go=todos]').hidden = !DB.owner1; document.querySelector('[data-go=building]').hidden = !DB.building;
-  draw();
+  draw(); mark('資料讀完');
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }), el('button', { type: 'button', class: 'go', text: '再試一次', on: { click: function () { location.reload(); } } }));
 });
