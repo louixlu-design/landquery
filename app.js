@@ -252,7 +252,7 @@ function build(data) {
     p.oldest = p.lands.map(function (a) { return a.date; }).filter(Boolean).sort()[0] || '';
   });
   db.assets.sort(byPlace);
-  db.owner1 = !!data.todos; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; linkTodos(db);
+  db.owner1 = !!data.todos; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
   return db;
 }
 function ymKey(ym) { var p = String(ym).split('/'); return p.length === 2 ? Number(p[0]) * 12 + Number(p[1]) : 0; }
@@ -933,7 +933,7 @@ function showTodos() {
     }
     var g = todoGroups();
     function part(title, key, none) { return fold(title, g[key].length + ' 筆', function () { return g[key].length ? todoList(key, g[key]) : el('p', { text: none }); }, { open: key === 'now' }); }
-    body.append(part('該處理', 'now', '今天沒有要處理的。'), part('之後', 'next', '沒有排在之後的。'), part('沒排日期', 'none', '都排好日期了。'), part('已完成', 'done', '還沒有。'), DB.contacts.length ? contactPart() : '');
+    body.append(part('該處理', 'now', '今天沒有要處理的。'), part('之後', 'next', '沒有排在之後的。'), part('沒排日期', 'none', '都排好日期了。'), part('已完成', 'done', '還沒有。'), DB.contactError ? el('p', { class: 'warn', text: '人脈讀不出來：' + DB.contactError }) : contactPart());
   }
   paint();
 }
