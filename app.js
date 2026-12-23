@@ -433,7 +433,7 @@ var ROAD = '只剩道路';
 function projectGroups() {
   var by = {}, first = PROJECT_STATES;
   DB.projects.forEach(function (p) { var k = stateOf(p); (by[k] = by[k] || []).push(p); });
-  function rank(k) { return k === ROAD ? 9 : k === '沒填狀態' ? 8 : first.indexOf(k) >= 0 ? first.indexOf(k) : 5; }
+  function rank(k) { return k === ROAD ? 9 : k === NO_STATE ? 8 : first.indexOf(k) >= 0 ? first.indexOf(k) : 5; }
   return Object.keys(by).sort(function (a, b) { return rank(a) - rank(b); }).map(function (k) { return { key: k, items: by[k].sort(byId) }; });
 }
 function showProjects() {
@@ -454,7 +454,7 @@ function projectList(body, mem) {
   body.append(el('div', { class: 'filters' }, el('label', {}, '找專案', box)), out);
   function row(p) {
     return el('button', { type: 'button', class: 'prow', on: { click: function () { go({ name: 'project', id: p.id }); } } }, el('b', { text: p.title }),
-      el('span', { class: 'hint' }, p.strategy ? el('span', { text: p.strategy }) : '', el('span', { text: p.lands.length ? '土地 ' + p.lands.length + ' 筆' : '沒有土地' })));
+      el('span', { class: 'hint' }, norm(query.p || '').trim() ? el('span', { text: stateOf(p) }) : '', el('span', { text: p.lands.length ? '土地 ' + p.lands.length + ' 筆' : '沒有土地' })));
   }
   function draw() {
     var word = norm(query.p || '').trim(), card = el('div', { class: 'job', style: 'margin:0' });
@@ -465,7 +465,7 @@ function projectList(body, mem) {
     }
     var groups = projectGroups(), now = groups.filter(function (g) { return g.key === mem.state; })[0] || groups[0];
     if (!now) { out.append(el('p', { text: '還沒有專案。' })); return; }
-    if (now.key === ROAD) card.append(el('p', { class: 'small', text: '每一筆土地都是「通行用」或道路用地，而且沒有房屋。不對的話，點進專案可以改狀態。' }));
+    if (now.key === ROAD) card.append(el('p', { class: 'small', text: '只剩下路的專案放在這裡。不對的話，點進專案可以改狀態。' }));
     card.append(paged(now.items, 'list', row));
     out.append(pickBar('tabs', '專案狀態', groups.map(function (g) { return [g.key, g.key, g.items.length]; }), now.key, function (k) { mem.state = k; mem.shown = {}; draw(); }), card);
   }
@@ -508,7 +508,7 @@ function showProject(id) {
   function mine(a) { return a.holds.filter(function (h) { return h.project === p.id; }).reduce(function (s, h) { return s + Number(h.held || 0); }, 0); }
   var land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
   main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title, style: 'margin-bottom:4px' }), stateLine(p),
-    p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), stat('使用分區', zoneText(p, mine)), stat('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填'), p.strategy ? stat('定位', p.strategy) : '') : '');
+    p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), stat('使用分區', zoneText(p, mine)), stat('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填')) : '');
   main.append(el('div', { class: 'duo' }, projectTodos(p), projectMap(p)));
   main.append(el('div', {},
     projectPrices(p), projectNotes(p),
@@ -1558,9 +1558,10 @@ function resumeShots() {
 window.addEventListener('online', function () { retryShots(SHOTS); });
 window.addEventListener('beforeunload', function (e) { if (SHOTS.length) { e.preventDefault(); e.returnValue = ''; } });
 /* ---------- 專案狀態 ---------- */
-var PROJECT_STATES = ['進行中', '持有中', '洽談中', '出售中', '已售出', '只剩道路'];
-/* 網頁改過的優先；沒改過的，全部是路就算只剩道路，其他照 Access。 */
-function stateOf(p) { return p.web || (onlyRoad(p) ? ROAD : p.state || '沒填狀態'); }
+var PROJECT_STATES = ['主力開發', '持續收購', '待售', '長期持有', '已售出', '只剩道路'];
+/* 分類只看網頁這一欄，不看 Access 的專案狀態。還沒分的，全部是路就算只剩道路。 */
+var NO_STATE = '還沒分類';
+function stateOf(p) { return p.web || (onlyRoad(p) ? ROAD : NO_STATE); }
 /* 存好之後換掉畫面上的資料，重畫，捲動位置留著。 */
 async function sendJob(button, warn, job, done, text, undo) {
   if (busy) return;
@@ -1577,7 +1578,7 @@ async function sendJob(button, warn, job, done, text, undo) {
 }
 function setState(p, state, warn, quiet) {
   var was = p.web;
-  sendJob(null, warn, function () { return server('setProjectState', p.id, was, state); }, function (v) { p.web = v; }, p.title + '：' + (state || '照原本的'), quiet ? null : function () { setState(p, was, null, true); });
+  sendJob(null, warn, function () { return server('setProjectState', p.id, was, state); }, function (v) { p.web = v; }, p.title + '：' + (state || '改回原本的'), quiet ? null : function () { setState(p, was, null, true); });
 }
 function stateLine(p) {
   var box = el('div', {}), warn = el('div', {}), line = el('p', { class: 'state' }, '狀態：', el('b', { text: stateOf(p) }));
@@ -1587,7 +1588,7 @@ function stateLine(p) {
     var on = !box.firstChild; box.textContent = warn.textContent = ''; btn.setAttribute('aria-expanded', String(on)); btn.textContent = on ? '取消' : '改狀態';
     if (!on) return;
     box.append(pickBar('tabs', '改成哪一種狀態', PROJECT_STATES.map(function (s) { return [s, s]; }), stateOf(p), function (s) { if (s === p.web) btn.click(); else setState(p, s, warn); }),
-      el('p', { class: 'small' }, '在這裡改的，之後更新 Access 不會蓋掉。Access 裡是「' + (p.state || '沒填') + '」。', p.web ? link('改回照 Access', function () { setState(p, '', warn); }) : ''));
+      el('p', { class: 'small' }, '隨時可以改，更新 Access 不會蓋掉。'));
   });
   line.append(' ', btn);
   return el('div', {}, line, box, warn);
