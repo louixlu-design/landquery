@@ -50,7 +50,7 @@ var HOST = (function () {
           id.cancel();
           spot.remove(); cover = null; waiting = null;
           // 第一次讀資料要等幾秒，封面留著講清楚，不要讓人以為當掉
-          if (front) { front.querySelector('.note').textContent = '登入成功，正在讀取資料。大約要 10 秒，請不要關掉。'; loading = front; } else box.remove();
+          if (front) { front.querySelector('.note').textContent = '登入成功，正在讀取資料。大約要幾秒，請不要關掉。'; loading = front; } else box.remove();
           ok();
         }
         HOST.done = done;
@@ -81,6 +81,21 @@ var HOST = (function () {
       if (note) btn.click();
     });
   }
+  function uncover() { if (loading) { loading.remove(); loading = null; } }
+  /* 全部資料分 6 份同時要，比一次要快很多。收訊不好掉了一份，就再要一次那份。 */
+  async function sendAll() {
+    try {
+      var got = await Promise.all([0, 1, 2, 3, 4, 5].map(function (n) {
+        var ask = [{ part: n, last: last, device: navigator.userAgent }];
+        return send('getData', ask).catch(function () { return send('getData', ask); });
+      }));
+      var bad = got.filter(function (o) { return o.login || o.denied || o.error; })[0];
+      if (bad) return bad;
+      var all = got.map(function (o) { return o.value; }), value = Object.assign.apply(null, [{}].concat(all));
+      value.tables = Object.assign.apply(null, [{}].concat(all.map(function (v) { return v.tables; })));
+      return { value: value };
+    } finally { uncover(); }
+  }
   async function send(fn, args) {
     var res;
     try {
@@ -88,15 +103,14 @@ var HOST = (function () {
       res = await fetch(CFG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: token, fn: fn, args: args }) });
       var text = await res.text(), out;
     } catch (e) { throw new Error('連不上資料，請檢查網路再試一次。'); }
-    finally { if (loading) { loading.remove(); loading = null; } }
+    finally { if (fn !== 'getData') uncover(); }
     try { out = JSON.parse(text); } catch (e) { throw new Error('資料伺服器沒有正常回應，請稍後再試。'); }
     return out;
   }
   async function call(fn, args) {
     if (!valid()) await signIn(token ? '登入時間到了，請再登入一次。剛才的內容還在。' : '');
-    if (fn === 'getData') args = [{ last: last, device: navigator.userAgent }];
-    var out = await send(fn, args);
-    if (out.login) { token = ''; await signIn('登入已失效，請再登入一次。'); out = await send(fn, args); }
+    var go = fn === 'getData' ? sendAll : send, out = await go(fn, args);
+    if (out.login) { token = ''; await signIn('登入已失效，請再登入一次。'); out = await go(fn, args); }
     if (out.denied) { var who = claims.email; google.accounts.id.disableAutoSelect(); token = ''; await signIn(who + ' 不能使用本系統，請換名單上的帳號。'); return call(fn, args); }
     if (out.error) throw new Error(out.error);
     return out.value;
