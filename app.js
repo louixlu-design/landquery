@@ -1070,9 +1070,119 @@ async function sendBuild(button, warn, job, text, undo) {
 function faultsOf(id) { return DB.building.faults.filter(function (f) { return f.check === id; }); }
 function badFaults(list) { return list.filter(function (f) { return f.state === '待改善'; }); }
 function fact(label, value) { return value ? el('p', { class: 'fact' }, el('span', { text: label }), value) : ''; }
-function photos(text) {
-  var urls = text.match(/https:\/\/\S+/g) || [];
-  return urls.map(function (u, i) { return [i ? '　' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', text: urls.length > 1 ? '第 ' + (i + 1) + ' 個' : '打開' })]; });
+/* 雲端照片：打開項目才跟後端要小圖，一次最多 6 張；點小圖再要大圖。看過的留在記憶體，最多 48 張。 */
+var PICS = new Map(), ALL_PHOTOS = {};
+function photoIds(text) { return (text.match(/drive\.google\.com\/file\/d\/[\w-]{20,}/g) || []).map(function (u) { return u.split('/d/')[1]; }); }
+function fetchPics(ids) {
+  var need = ids.filter(function (id) { return !PICS.has(id); });
+  if (need.length) {
+    var job = server('getPhotos', need, false);
+    need.forEach(function (id, i) {
+      var one = job.then(function (list) { return list[i]; });
+      PICS.set(id, one);
+      // 沒讀到的不留，下次打開再試
+      one.then(function (p) { if (p.error) PICS.delete(id); }, function () { PICS.delete(id); });
+    });
+    Array.from(PICS.keys()).slice(0, Math.max(0, PICS.size - 48)).forEach(function (id) { if (ids.indexOf(id) < 0) PICS.delete(id); });
+  }
+  return ids.map(function (id) { return PICS.get(id); });
+}
+function picSrc(p) { return 'data:' + p.type + ';base64,' + p.base64; }
+/* own：{ kind, item }，照片已經歸在哪裡；pick：未分類時，勾選的照片。 */
+function gallery(ids, key, own, pick) {
+  var box = el('div', {}), mem = seen().shown, last = Math.ceil(ids.length / PAGE);
+  function show(n) {
+    n = mem[key] = Math.min(Math.max(n, 1), last); box.textContent = '';
+    var some = ids.slice((n - 1) * PAGE, n * PAGE), jobs = fetchPics(some);
+    box.append(el('div', { class: 'pics' }, some.map(function (id, i) {
+      var btn = el('button', { type: 'button', class: 'pic', 'aria-label': '放大第 ' + ((n - 1) * PAGE + i + 1) + ' 張照片', on: { click: function () { bigPhoto(ids, ids.indexOf(id), own); } } }, el('span', { text: '讀取中…' })), name = el('span', { class: 'picname' });
+      jobs[i].then(function (p) {
+        btn.textContent = '';
+        btn.append(p.error ? el('span', { text: p.error }) : el('img', { src: picSrc(p), alt: p.name || '照片' }));
+        name.textContent = p.name;
+      }, function (e) { btn.textContent = ''; btn.append(el('span', { text: '沒讀到：' + reason(e) })); });
+      var tick = pick ? el('input', { type: 'checkbox', checked: pick.has(id), 'aria-label': '選第 ' + ((n - 1) * PAGE + i + 1) + ' 張' }) : null;
+      if (tick) tick.addEventListener('change', function () { if (tick.checked) pick.add(id); else pick.delete(id); pick.changed(); });
+      return el('div', {}, btn, tick ? el('label', { class: 'picname' }, tick, name) : name);
+    })));
+    if (last > 1) box.append(el('div', { class: 'pager' }, el('button', { type: 'button', class: 'go line', text: '上一頁', disabled: n === 1, on: { click: function () { show(n - 1); } } }), el('span', { role: 'status', text: '第 ' + n + ' 頁，共 ' + last + ' 頁' }), el('button', { type: 'button', class: 'go line', text: '下一頁', disabled: n === last, on: { click: function () { show(n + 1); } } })));
+  }
+  show(mem[key] || 1);
+  return box;
+}
+function bigPhoto(ids, at, own) {
+  var pic = el('div', { class: 'bigpic' }), name = el('p', { class: 'small', role: 'status' }), warn = el('div', {}), ask = 0;
+  var prev = el('button', { type: 'button', class: 'go line', text: '上一張' }), next = el('button', { type: 'button', class: 'go line', text: '下一張' }), close = el('button', { type: 'button', class: 'go', text: '關閉' }), open = el('a', { target: '_blank', rel: 'noopener noreferrer', text: '在雲端打開' });
+  var drop = own ? link('從這項拿掉', function () {
+    var id = ids[at];
+    box.close(); ALL_PHOTOS = {};
+    sendBuild(null, null, function () { return server('dropPhoto', own.kind, own.item.id, own.item.stamp, id); }, '拿掉了，檔案還在雲端', function (out) {
+      var row = own.kind === 'fault' ? readFault(out.faults[0]) : readCheck(out.checks[0]);
+      sendBuild(null, null, function () { return server('linkPhotos', own.kind, row.id, row.stamp, [id]); }, '照片放回去了');
+    });
+  }) : '';
+  var box = el('dialog', { class: 'photobox', 'aria-label': '照片' }, pic, name, warn, el('div', { class: 'actions' }, ids.length > 1 ? [prev, next] : '', open, drop, close));
+  function show(n) {
+    var id = ids[at = n], mine = ++ask;
+    prev.disabled = n === 0; next.disabled = n === ids.length - 1; open.href = 'https://drive.google.com/file/d/' + id + '/view';
+    pic.textContent = ''; warn.textContent = ''; name.textContent = '讀取大圖中…';
+    // 先放小圖，大圖到了再換
+    if (PICS.has(id)) PICS.get(id).then(function (p) { if (mine === ask && !p.error && !pic.firstChild) pic.append(el('img', { src: picSrc(p), alt: p.name })); }, function () {});
+    server('getPhotos', [id], true).then(function (list) {
+      if (mine !== ask) return;
+      var p = list[0]; name.textContent = p.name + (ids.length > 1 ? '（第 ' + (n + 1) + ' 張，共 ' + ids.length + ' 張）' : '');
+      if (p.error) { warn.append(el('p', { class: 'warn', text: p.error })); return; }
+      pic.textContent = ''; pic.append(el('img', { src: picSrc(p), alt: p.name }));
+    }, function (e) { if (mine === ask) { name.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: '沒讀到：' + reason(e) })); } });
+  }
+  prev.addEventListener('click', function () { show(at - 1); }); next.addEventListener('click', function () { show(at + 1); });
+  close.addEventListener('click', function () { box.close(); });
+  box.addEventListener('click', function (e) { if (e.target === box) box.close(); });
+  box.addEventListener('close', function () { ask++; box.remove(); });
+  document.body.append(box); box.showModal(); show(at);
+}
+/* 查核和缺失裡的照片、文件：照片直接看，其他的給連結。 */
+function photos(text, kind, item) {
+  var ids = photoIds(text), urls = (text.match(/https:\/\/\S+/g) || []).filter(function (u) { return !photoIds(u).length; });
+  if (!urls.length && !ids.length) return '';
+  return el('div', {}, urls.length ? fact('文件', urls.map(function (u, i) { return [i ? '　' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', text: /\/folders\//.test(u) ? '打開雲端資料夾' : urls.length > 1 ? '第 ' + (i + 1) + ' 個' : '打開' })]; })) : '',
+    ids.length ? el('div', {}, el('div', { class: 'lab', text: '照片 ' + ids.length + ' 張，點了放大' }), gallery(ids, 'g' + item.id, { kind: kind, item: item })) : '');
+}
+/* 還沒歸到任何項目的雲端照片，照雲端資料夾分組。 */
+function looseList(pid) {
+  var used = {}; DB.building.checks.concat(DB.building.faults).forEach(function (x) { photoIds(x.photo).forEach(function (id) { used[id] = true; }); });
+  var by = new Map(); ALL_PHOTOS[pid].forEach(function (p) { if (used[p[0]]) return; if (!by.has(p[2])) by.set(p[2], []); by.get(p[2]).push(p[0]); });
+  return Array.from(by, function (g) { return { name: g[0], ids: g[1] }; });
+}
+function showLoose(pid, box) {
+  function draw() {
+    if (!box.isConnected) return;
+    var groups = looseList(pid), n = groups.reduce(function (m, g) { return m + g.ids.length; }, 0); box.textContent = '';
+    box.append(el('p', { class: 'small', text: n ? '雲端有 ' + n + ' 張看不出是哪一項。打開資料夾、勾照片，再選要歸到哪一項。歸了照片，項目的狀態不會自動變。' : '雲端的照片都歸好了。' }), groups.length ? paged(groups, 'loose', function (g) { return looseRow(g, pid); }) : '');
+  }
+  if (ALL_PHOTOS[pid]) { draw(); return; }
+  box.append(el('p', { role: 'status', text: '正在看雲端有哪些照片…' }));
+  server('listPhotos', pid).then(function (list) { ALL_PHOTOS[pid] = list; draw(); }, function (e) { box.textContent = ''; box.append(el('p', { class: 'warn', role: 'alert', text: '沒讀到：' + reason(e) })); });
+}
+function looseRow(g, pid) {
+  return fold(g.name || '沒有資料夾名稱', el('span', { text: g.ids.length + ' 張' }), function () {
+    var pick = new Set(), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', disabled: true, text: '歸過去' }), all = link('全選', function () { var on = pick.size < g.ids.length; g.ids.forEach(function (id) { if (on) pick.add(id); else pick.delete(id); }); redo(); });
+    var checks = DB.building.checks.filter(function (c) { return c.pid === pid; }), stages = checks.map(function (c) { return c.stage; }).filter(function (v, i, a) { return a.indexOf(v) === i; }), pics = el('div', {});
+    var item = el('select', {}, el('option', { value: '', text: '請選' }), stages.map(function (s) { return el('optgroup', { label: s }, checks.filter(function (c) { return c.stage === s; }).map(function (c) { return el('option', { value: c.id, text: c.name }); })); })), spot = el('select', {}), where = el('label', { hidden: true }, '哪一處缺失', spot);
+    pick.changed = function () { save.disabled = !pick.size || pick.size > PAGE || !item.value; save.textContent = pick.size ? '把 ' + pick.size + ' 張歸過去' : '歸過去'; warn.textContent = ''; if (pick.size > PAGE) warn.append(el('p', { class: 'warn', text: '一次最多 ' + PAGE + ' 張，請少勾幾張。' })); };
+    function redo() { pics.textContent = ''; pics.append(gallery(g.ids, 'l' + g.name, null, pick)); pick.changed(); }
+    item.addEventListener('change', function () {
+      var bad = badFaults(faultsOf(item.value)); spot.textContent = ''; where.hidden = !item.value || !bad.length;
+      spot.append(el('option', { value: '', text: '不分，歸到整項' })); bad.forEach(function (f) { spot.append(el('option', { value: f.id, text: (f.place + ' ' + f.problem).trim().slice(0, 40) })); });
+      pick.changed();
+    });
+    save.addEventListener('click', function () {
+      var fault = spot.value && DB.building.faults.filter(function (f) { return f.id === spot.value; })[0], to = fault || checks.filter(function (c) { return c.id === item.value; })[0], ids = Array.from(pick);
+      sendBuild(save, warn, function () { return server('linkPhotos', fault ? 'fault' : 'check', to.id, to.stamp, ids); }, '歸好了：' + (fault ? fault.place || fault.problem : to.name));
+    });
+    redo();
+    return [pics, el('div', { class: 'form' }, el('label', {}, '歸到哪一項', item), where), warn, el('div', { class: 'actions' }, save, g.ids.length > 1 && g.ids.length <= PAGE ? all : '')];
+  }, { free: true, one: true });
 }
 /* 手機照片先縮小再傳。 */
 function shrink(file) {
@@ -1109,7 +1219,7 @@ function checkRow(c) {
       var on = !form.firstChild; form.textContent = ''; fault.setAttribute('aria-expanded', String(on)); fault.textContent = on ? '取消' : '有缺失'; if (confirm) confirm.hidden = on;
       if (on) { form.append(faultForm(c, warn)); form.querySelector('input').focus(); }
     });
-    return [fact('應做到', c.should), fact('目前紀錄', c.now), fact('依據', c.basis), fact('請款', c.term), fact('確認日期', c.date ? slash(c.date) : ''), photos(c.photo).length ? fact('照片、文件', photos(c.photo)) : '',
+    return [fact('應做到', c.should), fact('目前紀錄', c.now), fact('依據', c.basis), fact('請款', c.term), fact('確認日期', c.date ? slash(c.date) : ''), photos(c.photo, 'check', c),
       bad.length ? el('p', { class: 'late', text: '還有 ' + bad.length + ' 處缺失沒改好，改好才能確認。' }) : '', form, warn, el('div', { class: 'actions' }, confirm || '', fault, photoButton('check', c, warn)),
       c.state === '已確認' ? link('改回待查', function () { sendBuild(null, warn, function () { return server('saveCheck', c.id, c.stamp, { act: 'reopen' }); }, '改回待查：' + c.name); }) : '',
       all.length ? fold('缺失', bad.length ? '待改善 ' + bad.length + '，已改善 ' + (all.length - bad.length) : '已改善 ' + all.length, function () { return paged(bad.concat(all.filter(function (f) { return f.state !== '待改善'; })), 'f' + c.id, function (f) { return faultRow(f, true); }); }, { free: true }) : ''];
@@ -1134,7 +1244,7 @@ function faultRow(f, inside) {
       save.addEventListener('click', function () { sendBuild(save, warn, function () { return server('saveFault', f.id, f.stamp, { act: 'wait', note: note.value, date: pick.value() }); }, '存好了：' + (f.place || f.problem)); });
       form.append(el('div', { class: 'todoform' }, el('label', {}, '現在的狀況', note), el('div', { class: 'lab', text: '改成什麼時候要好' }), pick.node, el('div', { class: 'actions' }, save)));
     });
-    return [f.place ? fact('問題', f.problem) : '', inside ? '' : fact('項目', item ? item.name : '沒對到查核項目'), fact('發現', f.found ? shortDate(f.found) : ''), fact('來源', f.from), f.note ? el('div', { class: 'story', text: f.note }) : '', photos(f.photo).length ? fact('照片', photos(f.photo)) : '',
+    return [f.place ? fact('問題', f.problem) : '', inside ? '' : fact('項目', item ? item.name : '沒對到查核項目'), fact('發現', f.found ? shortDate(f.found) : ''), fact('來源', f.from), f.note ? el('div', { class: 'story', text: f.note }) : '', photos(f.photo, 'fault', f),
       form, warn, el('div', { class: 'actions' }, bad ? [done, wait] : link('改回待改善', function () { reopen(f); }), photoButton('fault', f, warn))];
   }, { free: true, one: true });
 }
@@ -1160,7 +1270,7 @@ function showBuilding() {
   function paint() {
     var tab = mem.tab || 'check', bad = badFaults(faults), box = el('div', { class: 'job', style: 'margin:0' });
     body.textContent = '';
-    body.append(pickBar('picks', '要看哪一種', [['check', '查核', checks.length], ['fault', '缺失', bad.length], ['pay', '請款', pays.length], ['doc', '合約文件']], tab, function (t) { mem.tab = t; mem.shown = {}; paint(); }));
+    body.append(pickBar('picks', '要看哪一種', [['check', '查核', checks.length], ['fault', '缺失', bad.length], ['pay', '請款', pays.length], ['doc', '合約文件'], ['loose', '未分類照片']], tab, function (t) { mem.tab = t; mem.shown = {}; paint(); }));
     if (tab === 'check') {
       var stage = mem.stage || stages[0], some = checks.filter(function (c) { return c.stage === stage; }).sort(function (a, b) { return CHECK_ORDER[a.state] - CHECK_ORDER[b.state]; });
       body.append(pickBar('tabs', '哪個階段', stages.map(function (s) { return [s, s, checks.filter(function (c) { return c.stage === s; }).length]; }), stage, function (s) { mem.stage = s; mem.shown = {}; paint(); }));
@@ -1171,8 +1281,9 @@ function showBuilding() {
       box.append(list.length ? paged(list, 'fault', function (f) { return faultRow(f); }) : el('p', { text: '沒有' + kind + '的缺失。' }));
     } else if (tab === 'pay') {
       box.append(el('p', { class: 'small', text: '付款前先看這一期還有哪幾項沒確認。這裡只提醒，不會擋付款。' }), pays.length ? paged(pays, 'pay', function (x) { return payRow(x, checks); }) : el('p', { text: '沒有還沒付的期別。' }));
-    } else box.append(docs.length ? el('div', {}, docs.map(function (d) { return el('p', {}, el('a', { href: d[1], target: '_blank', rel: 'noopener noreferrer', text: d[0] })); })) : el('p', { text: '還沒有文件。' }));
+    } else if (tab === 'doc') box.append(docs.length ? el('div', {}, docs.map(function (d) { return el('p', {}, el('a', { href: d[1], target: '_blank', rel: 'noopener noreferrer', text: d[0] })); })) : el('p', { text: '還沒有文件。' }));
     body.append(box);
+    if (tab === 'loose') showLoose(pid, box);
   }
   paint();
 }
