@@ -523,10 +523,10 @@ function showProject(id) {
   var land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
   main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title, style: 'margin-bottom:4px' }), stateLine(p),
     p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), stat('使用分區', zoneText(p, mine)), stat('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填')) : '');
-  main.append(el('div', { class: 'duo' }, projectTodos(p), projectMap(p)));
+  var maps = [projectMap(p), projectPlace(p)].filter(Boolean);
+  main.append(el('div', { class: 'duo' }, projectTodos(p), maps.length ? el('div', { class: 'duocol' }, maps) : ''));
   main.append(el('div', {},
     projectPrices(p), projectNotes(p),
-    projectPlace(p),
     fold('地號和面積', p.assets.length + ' 筆', function () {
       return p.assets.length ? list('asset', ['標的', '>總面積 ㎡', '>本專案持有 ㎡', '>坪', '謄本日期'], p.assets, function (a) {
         return [link(a.title, function () { go({ name: 'asset', id: a.id }); }), m2(a.area), m2(mine(a)), ping(mine(a)), a.kind === '車輛' ? '' : docTag(a.date)];
@@ -1239,9 +1239,10 @@ function photoIds(text) { return (text.match(/drive\.google\.com\/file\/d\/[\w-]
 function fetchPics(ids) {
   var need = ids.filter(function (id) { return !PICS.has(id); });
   if (need.length) {
-    var job = server('getPhotos', need, false);
+    // 分兩批同時要，先到的先出來
+    var half = need.length > 3 ? Math.ceil(need.length / 2) : need.length, jobs = [need.slice(0, half), need.slice(half)].map(function (some) { return some.length ? server('getPhotos', some, false) : null; });
     need.forEach(function (id, i) {
-      var one = job.then(function (list) { return list[i]; });
+      var one = jobs[i < half ? 0 : 1].then(function (list) { return list[i < half ? i : i - half]; });
       PICS.set(id, one);
       // 沒讀到的不留，下次打開再試
       one.then(function (p) { if (p.error) PICS.delete(id); }, function () { PICS.delete(id); });
@@ -1722,14 +1723,28 @@ function placeBody(x) {
   }, { free: true }));
   return out;
 }
+/* 小地圖：打開專案直接看得到，點了開 Google 地圖。圖由後端向 Google 要，同一次登入看過的留著。 */
+var PLACE_PICS = new Map();
+function placeMap(all) {
+  var spots = all.slice(0, 6).map(function (x) { return [x.lat, x.lng]; }), key = spots.join(';'), pic = el('span', { class: 'small', role: 'status', text: '讀取地圖…' });
+  if (!PLACE_PICS.has(key)) {
+    var job = server('getPlaceMap', spots); PLACE_PICS.set(key, job);
+    job.catch(function () { PLACE_PICS.delete(key); });
+    if (PLACE_PICS.size > 20) PLACE_PICS.delete(PLACE_PICS.keys().next().value);
+  }
+  PLACE_PICS.get(key).then(function (p) { pic.replaceWith(el('img', { src: picSrc(p), alt: '空照圖，紅色圖釘是' + (all.length > 1 ? '各處位置' : '專案位置') })); }, function () { pic.textContent = '地圖這次沒讀到，按這裡用 Google 地圖看'; });
+  return el('a', { class: 'mapview place', href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(all[0].lat + ',' + all[0].lng), target: '_blank', rel: 'noopener noreferrer', 'aria-label': '用 Google 地圖打開' }, pic);
+}
+function placeName(x, i, all) { var s = placeSpots(x)[0]; return (all.length > 1 ? String.fromCharCode(65 + i) + '　' : '') + x.area + (s ? ' ' + s.asset.title : ''); }
 function projectPlace(p) {
-  if (DB.placeError) return fold('位置', '讀不出來', function () { return el('p', { class: 'warn', text: '位置讀不出來：' + DB.placeError }); });
+  function card(rest) { return el('div', { class: 'job spot' }, el('h2', { text: '位置' }), rest); }
+  if (DB.placeError) return card(fold('位置狀態', '讀不出來', function () { return el('p', { class: 'warn', text: '位置讀不出來：' + DB.placeError }); }));
   var all = DB.places.filter(function (x) { return Number(x.project) === p.id; }), wait = all.filter(function (x) { return x.state === '系統定位'; }).length;
   if (!all.length) return '';
-  return fold('位置', (all.length > 1 ? all.length + ' 處，' : '') + (wait ? (all.length > 1 ? wait + ' 處' : '') + '待確認' : '已確認'), function () {
+  return card([placeMap(all), fold('位置狀態', (all.length > 1 ? all.length + ' 處，' : '') + (wait ? (all.length > 1 ? wait + ' 處' : '') + '待確認' : '已確認'), function () {
     if (all.length === 1) return placeBody(all[0]);
-    return paged(all, 'place', function (x) { var s = placeSpots(x)[0]; return fold(x.area + (s ? ' ' + s.asset.title : ''), placeState(x), function () { return placeBody(x); }, { free: true, one: true }); });
-  });
+    return paged(all.map(function (x, i) { return [x, placeName(x, i, all)]; }), 'place', function (r) { return fold(r[1], placeState(r[0]), function () { return placeBody(r[0]); }, { free: true, one: true }); });
+  })]);
 }
 /* ---------- 權限（只有主人看得到，後端也會擋） ---------- */
 var CAN = [['edit', '修改資料', '改專案狀態。上傳謄本要連「一類謄本」一起開，更新 Access 要連「資產負債」一起開'], ['first', '一類謄本', '關掉就看不到第一類，只剩第二類'], ['fin', '資產負債', '借款、抵押設定、買進合約、費用、現金流'], ['todo', '待辦與人脈', '看和修改'],
