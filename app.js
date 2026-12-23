@@ -105,6 +105,40 @@ function table(heads, rows, foot) {
     el('tbody', {}, rows.map(function (r) { return el('tr', {}, cells(r, 'td')); })),
     foot && foot.length ? el('tfoot', {}, foot.map(function (r) { return el('tr', {}, cells(r, 'td')); })) : ''));
 }
+/* ---------- 收合 ---------- */
+/* 一次只開一塊，內容點開才建立。記住每一頁開著哪一塊、列到第幾筆，按上一頁回來時還在原位。 */
+var SEEN = {};
+function seen() { var k = [view.name, view.id, view.tab].join('|'); return SEEN[k] = SEEN[k] || { open: null, shown: {} }; }
+function fold(title, hint, body, opt) {
+  opt = opt || {};
+  var mem = opt.free ? null : seen(), inner = el('div', { class: 'in' }), built = false;
+  var open = mem && mem.open !== null ? mem.open === title : !!opt.open;
+  function fill() { if (!built) { built = true; inner.append.apply(inner, [].concat(body()).filter(Boolean)); } }
+  var d = el('details', { class: 'fold', open: open }, el('summary', {}, el('b', { text: title }), hint ? el('span', { class: 'hint' }, hint) : ''), inner);
+  if (open) fill();
+  d.addEventListener('toggle', function () {
+    if (!d.isConnected) return;
+    if (d.open) {
+      fill();
+      if (!mem) return;
+      mem.open = title;
+      [].forEach.call(d.parentNode.children, function (x) { if (x !== d && x.tagName === 'DETAILS') x.open = false; });
+    } else if (mem && mem.open === title) mem.open = '';
+  });
+  return d;
+}
+/* 長的清單先列幾筆，要看再往下加。draw(n) 畫出前 n 筆。 */
+function pages(total, size, key, draw) {
+  var mem = seen().shown, box = el('div', {});
+  function show(n) {
+    mem[key] = n; box.textContent = '';
+    box.append.apply(box, [].concat(draw(n)));
+    if (n < total) box.append(el('div', { class: 'more' }, el('span', { text: '列出 ' + n + ' 筆，共 ' + total + ' 筆' }), link('再看 10 筆', function () { show(n + 10); }), link('全部列出', function () { show(total); })));
+  }
+  show(Math.max(size, mem[key] || 0));
+  return box;
+}
+function list(key, heads, items, row, size) { return pages(items.length, size || 5, key, function (n) { return table(heads, items.slice(0, n).map(row)); }); }
 function stat(label, value) { return el('div', {}, el('span', { text: label }), el('strong', {}, value)); }
 
 /* ---------- 數字與日期 ---------- */
@@ -135,17 +169,23 @@ function docTag(iso, words) { var a = age(iso); return el('span', { class: 'tag 
 
 /* ---------- 整理資料 ---------- */
 var COLS = {
-  '專案': ['id', 'name', 'state', 'strategy', 'note', 'folder'],
+  '專案': ['id', 'name', 'state', 'strategy', 'note', 'folder', 'ask'],
   '資產': ['id', 'kind', 'city', 'town', 'section', 'no', 'bno', 'address', 'area', 'zone', 'use', 'status', 'note'],
   '持有明細': ['id', 'asset', 'project', 'contract', 'owner', 'num', 'den', 'held'],
   '所有人': ['id', 'name', 'mask'],
   '地價紀錄': ['id', 'asset', 'source', 'date', 'ym', 'unit', 'total', 'ym2', 'unit2', 'code', 'note', 'doc'],
   '謄本檔案': ['id', 'type', 'code', 'date', 'name', 'file', 'project', 'by', 'at', 'state'],
   '謄本標的': ['id', 'doc', 'asset', 'section', 'no', 'area', 'ym', 'unit', 'limited', 'check'],
-  '謄本抵押': ['target', 'order', 'holder', 'type', 'amount', 'date', 'receipt']
+  '謄本抵押': ['target', 'order', 'holder', 'type', 'amount', 'date', 'receipt'],
+  '借款': ['id', 'owner', 'org', 'ym', 'first', 'left', 'late', 'type', 'use', 'set', 'note', 'rate', 'rateFrom'],
+  '還款明細': ['id', 'loan', 'no', 'date', 'pay', 'principal', 'interest', 'left', 'from'],
+  '抵押設定': ['id', 'bank', 'type', 'amount', 'receipt', 'cert', 'date', 'until', 'end', 'note', 'endWhy'],
+  '擔保物': ['id', 'asset', 'end', 'setting', 'rank'],
+  '取得合約': ['id', 'project', 'no', 'seller', 'signed', 'moved', 'total', 'scribe', 'agent', 'deedTax', 'gainTax', 'landPrice', 'housePrice', 'note'],
+  '費用': ['id', 'project', 'vendor', 'amount', 'signed', 'done', 'note', 'kind', 'owner']
 };
 function build(data) {
-  var T = {}, db = { edit: data.edit !== false, updated: data.updated, sheet: data.sheet || '', byKey: {}, assetByKey: {} };
+  var T = {}, db = { edit: data.edit !== false, updated: data.updated, sheet: data.sheet || '', byKey: {}, assetByKey: {}, T: T, fixed: data.fixed };
   Object.keys(COLS).forEach(function (n) {
     T[n] = data.tables[n].map(function (r) { var o = {}; COLS[n].forEach(function (c, i) { o[c] = r[i]; }); return o; });
   });
@@ -248,35 +288,38 @@ function showSearch() {
   var timer = null;
   box.addEventListener('input', function () { query.q = this.value; clearTimeout(timer); timer = setTimeout(results, 150); });
   var out = el('div', { id: 'results' });
+  var used = [query.owner, query.kind, query.state].filter(Boolean).length;
   main.append(el('h1', { text: '查物件、地號、面積' }),
-    el('div', { class: 'filters' }, field('地段、地號、專案、門牌都可以打', box),
-      field('所有人', select('owner', [['', '全部']].concat(DB.owners.map(function (o) { return [String(o.id), o.name]; })))),
-      field('類別', select('kind', [['', '全部'], ['land', '土地'], ['房屋', '房屋'], ['車輛', '車輛']])),
-      field('謄本狀態', select('state', [['', '全部'], ['y1', '1 年內'], ['y3', '1 到 3 年'], ['old', '超過 3 年'], ['none', '沒有謄本']]))), out);
-  function results() {
-    var rows = find(), land = total(rows, true), house = total(rows, false);
+    el('div', { class: 'filters', style: 'margin-bottom:12px' }, field('地段、地號、專案、門牌都可以打', box)),
+    fold('篩選', used ? '用了 ' + used + ' 個條件' : '所有人、類別、謄本狀態', function () {
+      return el('div', { class: 'filters', style: 'margin:0' }, field('所有人', select('owner', [['', '全部']].concat(DB.owners.map(function (o) { return [String(o.id), o.name]; })))),
+        field('類別', select('kind', [['', '全部'], ['land', '土地'], ['房屋', '房屋'], ['車輛', '車輛']])),
+        field('謄本狀態', select('state', [['', '全部'], ['y1', '1 年內'], ['y3', '1 到 3 年'], ['old', '超過 3 年'], ['none', '沒有謄本']])));
+    }, { free: true, open: used > 0 }), out);
+  function results(back) {
+    var rows = find(), land = total(rows, true), house = total(rows, false), asked = query.q.trim() || query.owner || query.kind || query.state;
+    if (back !== true) { seen().shown = {}; query.list = false; }
     out.textContent = '';
-    out.append(el('div', { class: 'stats', role: 'status' }, stat('符合筆數', rows.length + ' 筆'),
+    out.append(el('div', { class: 'stats', role: 'status', style: 'margin-top:22px' }, stat(asked ? '符合筆數' : '全部', rows.length + ' 筆'),
       land ? stat('持有土地', m2(land) + ' ㎡') : '', land ? stat('土地坪數', ping(land) + ' 坪') : '', house ? stat('持有房屋', m2(house) + ' ㎡，' + ping(house) + ' 坪') : ''));
     if (!rows.length) { out.append(el('p', { text: '找不到。試試只打地段或地號，或把篩選改成「全部」。' })); return; }
-    var foot = [];
-    if (land) foot.push(['土地合計', '', '', '', '', m2(land), ping(land), '', '']);
-    if (house) foot.push(['房屋合計', '', '', '', '', m2(house), ping(house), '', '']);
-    var wide = table(['地號', '地段', '專案', '>總面積 ㎡', '>持分', '>持有 ㎡', '>持有坪', '>公告現值／㎡', '謄本日期'], rows.map(function (r) {
-      var a = r.a;
-      return [link(a.no || a.address, function () { go({ name: 'asset', id: a.id }); }), a.section || a.kind, a.projects.map(function (p) { return p.title; }).join('、'),
-        m2(a.area), r.share, m2(r.held), ping(r.held), priceCell(a), a.kind === '車輛' ? '' : docTag(a.date)];
-    }), foot);
-    wide.classList.add('wide');
-    out.append(wide, el('div', { class: 'cards' }, rows.map(function (r) {
-      var a = r.a;
-      return el('button', { type: 'button', class: 'card', on: { click: function () { go({ name: 'asset', id: a.id }); } } },
-        el('div', {}, el('b', { text: a.title }), a.kind === '車輛' ? '' : docTag(a.date)),
-        el('span', { text: r.held === '' ? '沒有持有資料' : '持有 ' + m2(r.held) + ' ㎡，' + ping(r.held) + ' 坪' }), el('br'),
-        el('span', { class: 'small', text: '總面積 ' + m2(a.area) + ' ㎡，持分 ' + r.share }));
-    })), el('p', { class: 'small', text: '點地號看持有人、地價紀錄和謄本檔案。公告現值下面是來源和日期。坪數＝㎡ × 0.3025。' }));
+    if (!asked && !query.list) { out.append(el('p', {}, '打地段或地號就會列出來。', link('直接列出清單', function () { query.list = true; results(true); }))); return; }
+    out.append(pages(rows.length, 10, 'rows', function (n) {
+      var some = rows.slice(0, n), more = query.wide;
+      var wide = table(['地號', '地段', '專案'].concat(more ? ['>總面積 ㎡', '>持分', '>持有 ㎡'] : [], ['>持有坪'], more ? ['>公告現值／㎡'] : [], ['謄本日期']), some.map(function (r) {
+        var a = r.a;
+        return [link(a.no || a.address, function () { go({ name: 'asset', id: a.id }); }), a.section || a.kind, a.projects.map(function (p) { return p.title; }).join('、')]
+          .concat(more ? [m2(a.area), r.share, m2(r.held)] : [], [ping(r.held)], more ? [priceCell(a)] : [], [a.kind === '車輛' ? '' : docTag(a.date)]);
+      }));
+      return [el('div', { class: 'wide' }, wide), el('div', { class: 'cards' }, some.map(function (r) {
+        var a = r.a;
+        return el('button', { type: 'button', class: 'card', on: { click: function () { go({ name: 'asset', id: a.id }); } } },
+          el('div', {}, el('b', { text: a.title }), a.kind === '車輛' ? '' : docTag(a.date)),
+          el('span', { text: r.held === '' ? '沒有持有資料' : '持有 ' + ping(r.held) + ' 坪' }));
+      }))];
+    }), el('p', { class: 'small wide' }, '點地號看明細。', link(query.wide ? '收起面積、持分、公告現值' : '加看面積、持分、公告現值', function () { query.wide = !query.wide; results(true); })));
   }
-  results();
+  results(true);
 }
 
 /* ---------- 地號明細 ---------- */
@@ -318,15 +361,21 @@ function showAsset(id) {
     t.rights.length ? table(['權利人', '種類', '>擔保總金額'], t.rights.map(function (r) { return [r.holder + '（' + roc(r.date) + '）', r.type, r.amount === '' ? '' : price(r.amount) + ' 元']; })) :
     el('p', { text: t.file.type.indexOf('個人') >= 0 ? '最新一份是個人謄本，看不到全部抵押。' : '沒有登記抵押。' });
   var files = a.targets.concat(a.maps).filter(function (x) { return x.file.state !== '已移除'; });
-  main.append(el('div', { class: 'cols' },
-    el('section', {}, el('h2', { text: '持有人' }), a.holds.length ? table(['所有人', '>持分', '>㎡', '>坪'], a.holds.map(function (h) { return [ownerName(h), h.num + '/' + h.den, m2(h.held), ping(h.held)]; }),
-      [['合計', addShares(a.holds), m2(held), ping(held)]]) : el('p', { text: 'Access 沒有持有資料。' })),
-    el('section', {}, el('h2', { text: '地價紀錄' }), a.prices.length ? table(['公告年月', '>公告現值／㎡', '來源'], a.prices.map(function (x) { return [x.ym || '沒有記錄', price(x.unit), x.source + ' ' + roc(x.date)]; })) : el('p', { text: '沒有紀錄。' }),
-      a.prices.some(function (x) { return x.source === '財產清單'; }) && a.holds.some(function (h) { return h.num !== h.den; }) ? el('p', { class: 'small', text: '財產清單的單價只算一個人的持分，會比實際低。' }) : ''),
-    a.kind === '車輛' ? '' : el('section', {}, el('h2', { text: '謄本上的抵押' + (t ? '（' + roc(t.file.date) + '）' : '') }), rights),
-    el('section', {}, el('h2', { text: '檔案' }), files.length ? table(['檔名', '類型'], files.map(function (x) { return [fileLink(x.file), x.file.type]; })) : el('p', { text: '雲端沒有檔案。' }),
-      files.some(function (x) { return /一類/.test(x.file.type + x.file.name); }) ? el('p', { class: 'small', text: '第一類謄本有完整姓名和身分證字號，不要給仲介。' }) : '')));
-  if (a.note) main.append(el('h2', { text: '備註', style: 'margin-top:28px' }), el('p', { text: a.note }));
+  main.append(el('div', {},
+    fold('持有人', a.holds.length ? a.holds.length + ' 筆，' + ping(held) + ' 坪' : '沒有資料', function () {
+      return a.holds.length ? table(['所有人', '>持分', '>㎡', '>坪'], a.holds.map(function (h) { return [ownerName(h), h.num + '/' + h.den, m2(h.held), ping(h.held)]; }),
+        [['合計', addShares(a.holds), m2(held), ping(held)]]) : el('p', { text: 'Access 沒有持有資料。' });
+    }),
+    a.kind === '車輛' ? '' : fold('謄本上的抵押', !t ? '沒有謄本' : t.area === '' ? '請看掃描檔' : t.rights.length ? t.rights.length + ' 筆' : t.file.type.indexOf('個人') >= 0 ? '看不到全部' : '沒有', function () { return [t ? el('p', { class: 'small', text: '謄本 ' + roc(t.file.date) }) : '', rights]; }),
+    fold('地價紀錄', a.prices.length ? a.prices.length + ' 筆' : '沒有', function () {
+      return [a.prices.length ? list('price', ['公告年月', '>公告現值／㎡', '來源'], a.prices, function (x) { return [x.ym || '沒有記錄', price(x.unit), x.source + ' ' + roc(x.date)]; }) : el('p', { text: '沒有紀錄。' }),
+        a.prices.some(function (x) { return x.source === '財產清單'; }) && a.holds.some(function (h) { return h.num !== h.den; }) ? el('p', { class: 'small', text: '財產清單的單價只算一個人的持分，會比實際低。' }) : ''];
+    }),
+    fold('檔案', files.length ? files.length + ' 份' : '沒有', function () {
+      return [files.length ? list('file', ['檔名', '類型'], files, function (x) { return [fileLink(x.file), x.file.type]; }) : el('p', { text: '雲端沒有檔案。' }),
+        files.some(function (x) { return /一類/.test(x.file.type + x.file.name); }) ? el('p', { class: 'small', text: '第一類謄本有完整姓名和身分證字號，不要給仲介。' }) : ''];
+    }),
+    a.note ? fold('備註', '', function () { return el('p', { text: a.note }); }) : ''));
 }
 function ownerName(h) { return DB.owner[h.owner] ? DB.owner[h.owner].name : '不明'; }
 
@@ -338,26 +387,277 @@ function projectState(p) {
   return AGE[age(p.oldest)];
 }
 function showProjects() {
-  main.append(el('h1', { text: '專案和謄本狀態' }), el('div', { class: 'legend' },
-    [['green', '綠', '到齊，1 年內'], ['blue', '藍', '到齊，1 到 3 年'], ['red', '紅', '到齊，超過 3 年'], ['purple', '紫', '只有部分地號'], ['gray', '灰', '沒有謄本']]
-      .map(function (x) { return el('span', {}, el('span', { class: 'tag ' + x[0], text: x[1] }), ' ' + x[2]); })),
-    table(['專案', '>地號數', '>有謄本', '最舊一份', '狀態'].concat(DB.edit ? ['雲端資料夾'] : []), DB.projects.map(function (p) {
+  var out = el('div', {}), box = el('input', { type: 'search', autocomplete: 'off', placeholder: '例如：西湳北段，或專案編號 17' });
+  box.value = query.p || '';
+  box.addEventListener('input', function () { query.p = this.value; seen().shown = {}; draw(); });
+  main.append(el('h1', { text: '專案和謄本狀態' }), el('div', { class: 'filters' }, el('label', {}, '找專案', box)), out);
+  function rows(key, some, state) {
+    return list(key, ['專案', '>地號數', '>有謄本', '最舊一份'].concat(state ? ['狀態'] : [], DB.edit ? ['雲端資料夾'] : []), some, function (p) {
       var s = projectState(p), have = p.lands.length - p.missing.length;
-      return [link(p.title, function () { go({ name: 'project', id: p.id }); }), String(p.lands.length), String(have), p.missing.length && have ? '不齊' : roc(p.oldest),
-        s[1] ? el('span', { class: 'tag ' + s[0], text: s[1] }) : '沒有土地', p.folder ? el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '開啟' }) : ''].slice(0, DB.edit ? 6 : 5);
-    })), el('p', { class: 'small', text: '點專案看缺哪些地號。狀態照雲端資料夾的分色規則計算，只看土地。' }));
+      return [link(p.title, function () { go({ name: 'project', id: p.id }); }), String(p.lands.length), String(have), p.missing.length && have ? '不齊' : roc(p.oldest)]
+        .concat(state ? [s[1] ? el('span', { class: 'tag ' + s[0], text: s[1] }) : '沒有土地'] : [], DB.edit ? [p.folder ? el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '開啟' }) : ''] : []);
+    });
+  }
+  function draw() {
+    var word = norm(query.p || '').trim();
+    out.textContent = '';
+    if (word) {
+      var hit = DB.projects.filter(function (p) { return /^\d+$/.test(word) && String(p.id) === String(Number(word)) || norm(p.title + ' ' + p.name).indexOf(word) >= 0; });
+      out.append(hit.length ? rows('find', hit, true) : el('p', { text: '找不到這個專案。' })); return;
+    }
+    [['purple', '只有部分地號有謄本'], ['gray', '沒有謄本'], ['red', '到齊，超過 3 年'], ['blue', '到齊，1 到 3 年'], ['green', '到齊，1 年內'], ['', '沒有土地']].forEach(function (g) {
+      var some = DB.projects.filter(function (p) { return projectState(p)[0] === g[0]; });
+      if (some.length) out.append(fold(g[1], el('span', { class: 'tag ' + (g[0] || 'gray'), text: some.length + ' 個' }), function () { return rows(g[1], some); }));
+    });
+  }
+  draw();
 }
 function showProject(id) {
   var p = DB.project[id];
   if (!p) { go({ name: 'projects' }); return; }
-  main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title }));
-  if (p.missing.length) main.append(el('h2', { text: '缺謄本的地號（' + p.missing.length + ' 筆）' }), el('p', { text: p.missing.map(function (a) { return a.title; }).join('、') }));
-  if (p.assets.length) main.append(table(['標的', '>總面積 ㎡', '>本專案持有 ㎡', '>坪', '謄本日期'], p.assets.map(function (a) {
-    var held = a.holds.filter(function (h) { return h.project === p.id; }).reduce(function (s, h) { return s + Number(h.held || 0); }, 0);
-    return [link(a.title, function () { go({ name: 'asset', id: a.id }); }), m2(a.area), m2(held), ping(held), a.kind === '車輛' ? '' : docTag(a.date)];
-  }))); else main.append(el('p', { text: '這個專案在 Access 沒有持有明細。' }));
-  var files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
-  if (files.length) main.append(el('h2', { text: '檔案', style: 'margin-top:28px' }), table(['檔名', '類型'], files.map(function (f) { return [fileLink(f), f.type]; })));
+  function mine(a) { return a.holds.filter(function (h) { return h.project === p.id; }).reduce(function (s, h) { return s + Number(h.held || 0); }, 0); }
+  var land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), s = projectState(p), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
+  main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title }),
+    p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), el('div', {}, el('span', { text: '謄本狀態' }), el('span', { class: 'tag ' + s[0], text: s[1] }))) : '');
+  main.append(el('div', {},
+    fold('地號和面積', p.assets.length + ' 筆', function () {
+      return p.assets.length ? list('asset', ['標的', '>總面積 ㎡', '>本專案持有 ㎡', '>坪', '謄本日期'], p.assets, function (a) {
+        return [link(a.title, function () { go({ name: 'asset', id: a.id }); }), m2(a.area), m2(mine(a)), ping(mine(a)), a.kind === '車輛' ? '' : docTag(a.date)];
+      }) : el('p', { text: '這個專案在 Access 沒有持有明細。' });
+    }),
+    projectMoney(p),
+    fold('謄本和檔案', files.length + ' 份' + (p.missing.length ? '，缺 ' + p.missing.length + ' 筆' : ''), function () {
+      return [p.missing.length ? el('p', { text: '缺謄本的地號：' + p.missing.map(function (a) { return a.title; }).join('、') }) : '',
+        files.length ? list('file', ['檔名', '類型'], files, function (f) { return [fileLink(f), f.type]; }) : el('p', { text: '雲端沒有檔案。' })];
+    }),
+    DB.edit ? fold('對外分享', '', function () { return shareBox(p); }) : ''));
+}
+
+/* ---------- 資產負債 ---------- */
+/* 算法照 Access 的 frm_資產負債表和 qry_現金流_*。範圍是所有人 1～3 的土地，房屋和車輛不估價，保證別人的借款不算。 */
+var MINE = [1, 2, 3];
+function isMine(id) { return MINE.indexOf(id) >= 0; }
+function money(n) { return n === '' || n === null || n === undefined ? '' : fmt(Math.round(n), 0); }
+/* Access 的 Round 是四捨六入五成雙 */
+function rnd(n, d) { var k = Math.pow(10, d || 0), x = n * k, f = Math.floor(x), r = x - f; return (Math.abs(r - 0.5) < 1e-7 ? f + f % 2 : Math.round(x)) / k; }
+function sumOf(rows, f) { return rows.reduce(function (s, r) { return s + (Number(f(r)) || 0); }, 0); }
+function isLease(name) { return /租賃|合迪|中租|和潤|裕融|新鑫/.test(name); }
+function org(name) { return name.replace(/股份有限公司$/, ''); }
+
+function finance() {
+  if (DB.fin) return DB.fin;
+  var T = DB.T, F = { projects: [], loans: T['借款'], dealOf: {}, setting: {}, plan: {} };
+  function add(o, k, v) { o[k] = (o[k] || 0) + v; }
+  T['取得合約'].forEach(function (c) { F.dealOf[c.project + '|' + c.no] = c; });
+  T['抵押設定'].forEach(function (s) { F.setting[s.id] = s; s.assets = []; s.loans = []; });
+  T['擔保物'].forEach(function (g) { var s = F.setting[g.setting], a = DB.asset[g.asset]; if (s && a && !g.end) s.assets.push(a); });
+  F.loans.forEach(function (l) { l.mine = isMine(l.owner); l.setting = F.setting[l.set] || null; if (l.setting) l.setting.loans.push(l); l.month = l.rate === '' ? 0 : l.left * l.rate / 12; });
+  T['還款明細'].forEach(function (r) { (F.plan[r.loan] = F.plan[r.loan] || []).push(r); });
+  Object.keys(F.plan).forEach(function (k) { F.plan[k].sort(function (a, b) { return a.no - b.no; }); });
+  F.loans.forEach(function (l) { var p = F.plan[l.id]; l.plan = p || []; l.due = p ? p[p.length - 1].date : DB.fixed.due[l.id] || ''; });
+
+  /* 每份合約的土地總面積，用來分攤合約金額 */
+  var dealArea = {}, P = {};
+  function each(f) {
+    DB.assets.forEach(function (a) { if (a.land) a.holds.forEach(function (h) { var c = F.dealOf[h.project + '|' + h.contract]; if (c) f(a, h, c, Number(h.held) || 0); }); });
+  }
+  each(function (a, h, c, m) { add(dealArea, c.id, m); });
+  each(function (a, h, c, m) {
+    var p = P[c.project] = P[c.project] || { id: c.project, area: 0, cost: 0, ours: 0, land: {}, road: {} };
+    var cost = dealArea[c.id] ? m / dealArea[c.id] * ((Number(c.landPrice) || Number(c.total) || 0) + (Number(c.scribe) || 0) + (Number(c.agent) || 0) + (Number(c.deedTax) || 0) + (Number(c.gainTax) || 0)) : 0;
+    p.area += m; p.cost += cost;
+    if (isMine(h.owner)) { p.ours += cost; add(a.status === '通行用' ? p.road : p.land, h.owner, m); }
+  });
+  var fees = T['費用'];
+  F.people = MINE.map(function (id) { return { id: id, name: DB.owner[id] ? DB.owner[id].name : String(id), land: 0, road: 0, bank: 0, lease: 0, cost: 0 }; });
+  Object.keys(P).forEach(function (id) {
+    var p = P[id], j = DB.project[id]; if (!j) return;
+    var my = fees.filter(function (f) { return f.project === p.id; }), all = p.cost + sumOf(my, function (f) { return f.amount; });
+    var land = MINE.map(function (o) { return rnd((p.land[o] || 0) * PING, 2); }), road = MINE.map(function (o) { return rnd((p.road[o] || 0) * PING, 2); });
+    var held = MINE.map(function (o) { return (p.land[o] || 0) + (p.road[o] || 0); }), ours = held[0] + held[1] + held[2];
+    p.noCost = !all; if (!ours) return;
+    p.asked = j.ask > 0;
+    p.price = p.asked ? j.ask : rnd(rnd(all / (p.area * PING)) * 1.3 / 100) * 100;
+    var cost = rnd(p.ours + sumOf(my, function (f) { return f.owner === '' ? f.amount : 0; }) * ours / p.area + sumOf(my, function (f) { return isMine(f.owner) ? f.amount : 0; }));
+    p.value = 0; p.ping = 0;
+    F.people.forEach(function (w, i) {
+      var a = rnd(land[i] * p.price), b = rnd(road[i] * p.price);
+      w.land += a; w.road += b; w.cost += rnd(cost * held[i] / ours);
+      p.value += a + b; p.ping += land[i] + road[i];
+    });
+    p.title = j.title; F.projects.push(p);
+  });
+  F.noCost = Object.keys(P).filter(function (id) { return P[id].noCost; }).length;
+  F.projects.sort(function (a, b) { return b.value - a.value || a.id - b.id; });
+  F.people.forEach(function (w) { F.loans.forEach(function (l) { if (l.owner === w.id) w[isLease(l.org) ? 'lease' : 'bank'] += Number(l.left) || 0; }); });
+  var all = { name: '合計', land: 0, road: 0, bank: 0, lease: 0, cost: 0 };
+  F.people.forEach(function (w) { ['land', 'road', 'bank', 'lease', 'cost'].forEach(function (k) { all[k] += w[k]; }); });
+  F.cols = [all].concat(F.people);
+  F.cols.forEach(function (w) { w.asset = w.land + w.road; w.debt = w.bank + w.lease; w.net = w.asset - w.debt; });
+  F.mine = F.loans.filter(function (l) { return l.mine; }).sort(function (a, b) { return b.left - a.left || a.id - b.id; });
+  F.others = F.loans.filter(function (l) { return !l.mine; });
+  F.uncounted = T['抵押設定'].filter(function (s) { return !s.end && /抵押/.test(s.type) && !s.loans.length; });
+  return (DB.fin = F);
+}
+/* 從下個月起 12 個月 */
+function cashflow(F, now) {
+  var rent = sumOf(DB.fixed.rent, function (r) { return r[1]; });
+  var bank = sumOf(F.mine, function (l) { return l.type !== '租賃放款' && !l.plan.length ? rnd(l.month) : 0; });
+  var rows = [];
+  for (var i = 1; i <= 12; i++) {
+    var d = new Date(now.getFullYear(), now.getMonth() + i, 1), ym = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+    var r = { ym: ym, rent: rent, interest: 0, principal: 0, bank: bank, bankPrincipal: 0, notes: [], missing: DB.fixed.missing.map(function (m) { return ym >= m[1]; }) };
+    F.mine.forEach(function (l) {
+      l.plan.forEach(function (p, n) {
+        if (p.date.slice(0, 7) !== ym) return;
+        if (l.type === '租賃放款') { r.interest += Number(p.interest); r.principal += Number(p.principal); } else { r.bank += Number(p.interest); r.bankPrincipal += Number(p.principal); }
+        if (n && n === l.plan.length - 1 && p.pay > l.plan[n - 1].pay * 2) r.notes.push(org(l.org) + '（原借 ' + wan(l.first) + '）到期，尾款 ' + wan(p.pay));
+      });
+    });
+    r.net = r.rent - r.interest - r.principal - r.bank - r.bankPrincipal;
+    rows.push(r);
+  }
+  return rows;
+}
+function wan(n) { return Number(n / 10000).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' 萬'; }
+function lots(assets, max) {
+  var by = {}, out = [];
+  assets.slice().sort(byPlace).forEach(function (a) { var k = a.no ? a.section.replace(/^.*[區鎮鄉市]/, '') : '房屋'; (by[k] = by[k] || []).push(a.no || a.address); });
+  Object.keys(by).forEach(function (k) { var v = by[k]; out.push(k === '房屋' ? '房屋 ' + v.length + ' 間' : k + ' ' + v.slice(0, max).join('、') + (v.length > max ? ' 等 ' + v.length + ' 筆' : '')); });
+  return out.join('；');
+}
+
+function showFinance() {
+  var tab = view.tab || 'sum', F = finance();
+  main.append(el('h1', { text: '資產負債' }), el('div', { class: 'tabs', role: 'group', 'aria-label': '資產負債' }, [['sum', '總表'], ['loan', '借款'], ['cash', '每月現金流']].map(function (t) {
+    return el('button', { type: 'button', 'aria-pressed': String(t[0] === tab), text: t[1], on: { click: function () { go({ name: 'finance', tab: t[0] }); } } });
+  })));
+  ({ sum: showSum, loan: showLoans, cash: showCash })[tab](F);
+}
+function showSum(F) {
+  function line(label, f, strong) { return { strong: strong, cells: [label].concat(F.cols.map(f)) }; }
+  function rate(a, b) { return b ? (a / b * 100).toFixed(1) + '%' : ''; }
+  function by(k) { return function (w) { return money(w[k]); }; }
+  var lines = [line('土地（不含路）', by('land')), line('路', by('road')), line('資產合計', by('asset'), 1), line('銀行、農會借款', by('bank')), line('租賃借款', by('lease')), line('負債合計', by('debt'), 1), line('淨資產', by('net'), 1),
+    line('負債比（用開價算）', function (w) { return rate(w.debt, w.asset); }), line('帳面成本', by('cost')), line('負債比（用成本算）', function (w) { return rate(w.debt, w.cost); })];
+  var t = table(['項目'].concat(F.cols.map(function (w) { return '>' + w.name; })), lines.map(function (l) { return l.cells; }));
+  t.querySelectorAll('tbody tr').forEach(function (r, i) { if (lines[i].strong) r.className = 'strong'; });
+  var all = F.cols[0];
+  main.append(el('div', { class: 'stats' }, stat('資產', money(all.asset)), stat('負債', money(all.debt)), stat('淨資產', money(all.net)), stat('負債比（用開價算）', rate(all.debt, all.asset))),
+    el('div', {},
+      fold('細項和三人各自的數字', F.people.map(function (w) { return w.name; }).join('、'), function () { return t; }),
+      fold('各專案（依金額）', F.projects.length + ' 個', function () {
+        return list('project', ['專案', '>坪數', '>每坪價', '>金額'], F.projects, function (p) {
+          return [link(p.title, function () { go({ name: 'project', id: p.id }); }), fmt(p.ping, 2), p.asked ? money(p.price) : [money(p.price), el('br'), el('span', { class: 'small', text: '成本加 3 成' })], money(p.value)];
+        });
+      }),
+      fold('有設定、但沒算進負債', F.uncounted.length ? F.uncounted.length + ' 筆，' + money(sumOf(F.uncounted, function (s) { return s.amount; })) : '沒有', function () {
+        return F.uncounted.length ? list('uncounted', ['權利人', '>設定金額', '擔保和說明'], F.uncounted, function (s) { return [s.bank, money(s.amount), [lots(s.assets, 3), s.note ? el('p', { class: 'small', style: 'margin:4px 0 0', text: s.note }) : '']]; }) : el('p', { text: '沒有。' });
+      })),
+    el('p', { class: 'small', text: '資產＝坪數 × 每坪開價，沒填開價的用成本加 3 成，不是估價報告。房屋、車輛沒算。' + (F.noCost ? '帳面成本偏低：' + F.noCost + ' 個專案在 Access 沒有任何成本。' : '') }));
+}
+function loanRate(l) { return l.rate === '' ? '待補' : [(l.rate * 100).toFixed(2) + '%', el('br'), el('span', { class: 'small', text: /^估算/.test(l.rateFrom) ? '估算' : '有依據' })]; }
+function loanDue(l) { return l.due ? l.due.replace(/-/g, '/') : el('span', { class: 'tag red', text: '待補' }); }
+function showLoans(F) {
+  main.append(el('div', { class: 'stats' }, stat('借款筆數', String(F.mine.length)), stat('借款餘額', money(sumOf(F.mine, function (l) { return l.left; }))), stat('每月利息（部分為估算）', money(sumOf(F.mine, function (l) { return rnd(l.month); })))));
+  var box = el('div', {});
+  F.people.forEach(function (w) {
+    var some = F.mine.filter(function (l) { return l.owner === w.id; });
+    if (some.length) box.append(fold(w.name, some.length + ' 筆，' + money(w.debt), function () {
+      return [list('loan' + w.id, ['機構', '>餘額', '>利率', '>月息', '到期日'], some, function (l) {
+        return [link(org(l.org), function () { go({ name: 'loan', id: l.id }); }), money(l.left), loanRate(l), money(l.month), loanDue(l)];
+      }), el('p', { class: 'small', text: '點機構看原借金額、擔保和還款明細。' })];
+    }));
+  });
+  if (F.others.length) box.append(fold('沒算進來的', F.others.length + ' 筆', function () {
+    return table(['機構', '>餘額', '說明'], F.others.map(function (l) { return [link(org(l.org), function () { go({ name: 'loan', id: l.id }); }), money(l.left), l.owner === '' ? '別人負擔' : ownerName(l)]; }));
+  }));
+  main.append(box);
+}
+function showLoan(id) {
+  var F = finance(), l = F.loans.filter(function (x) { return x.id === id; })[0];
+  if (!l) { go({ name: 'finance', tab: 'loan' }); return; }
+  var now = new Date(), today = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2) + '-' + ('0' + now.getDate()).slice(-2), paid = l.plan.filter(function (p) { return p.date <= today; });
+  main.append(link('回借款', function () { go({ name: 'finance', tab: 'loan' }); }), el('h1', { text: org(l.org) + ' ' + wan(l.first), style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: [l.owner === '' ? '別人負擔，不算我方' : ownerName(l), l.type, l.use].filter(Boolean).join('，') }),
+    el('div', { class: 'stats' }, stat('餘額（' + l.ym + '）', money(l.left)), paid.length ? stat('照還款明細到今天', money(paid[paid.length - 1].left)) : '', stat('利率', l.rate === '' ? '待補' : (l.rate * 100).toFixed(2) + '%'), stat('到期日', l.due ? l.due.replace(/-/g, '/') : '待補')));
+  var next = l.plan.filter(function (p) { return p.date > today; });
+  main.append(el('div', {},
+    fold('金額和利率', '原借 ' + money(l.first), function () { return [table(['項目', '內容'], [['原借金額', money(l.first)], ['每月利息', money(l.month)], ['利率來源', l.rateFrom || '沒有記錄']])]; }),
+    fold('擔保', l.setting ? '設定 ' + money(l.setting.amount) : '沒有', function () {
+      return el('p', {}, l.setting ? [l.setting.bank + ' 設定 ' + money(l.setting.amount) + '：', l.setting.assets.slice().sort(byPlace).map(function (a, i) { return [i ? '、' : '', link(a.title, function () { go({ name: 'asset', id: a.id }); })]; })] : 'Access 沒有對應的抵押設定。');
+    }),
+    fold('還款明細', l.plan.length ? '共 ' + l.plan.length + ' 期，剩 ' + next.length + ' 期' : '沒有', function () {
+      function row(p) { return [String(p.no), p.date.replace(/-/g, '/'), money(p.pay), money(p.principal), money(p.interest), money(p.left)]; }
+      var heads = ['>期別', '還款日', '>應繳', '>本金', '>利息', '>繳後餘額'];
+      if (!l.plan.length) return el('p', { text: 'Access 沒有這筆借款的還款明細。' });
+      return [next.length ? list('next', heads, next, row) : el('p', { text: '都到期了。' }), paid.length ? fold('已到期的', paid.length + ' 期', function () { return list('paid', heads, paid.slice().reverse(), row); }, { free: true }) : ''];
+    }),
+    l.note ? fold('備註', '', function () { return el('p', { text: l.note }); }) : ''));
+}
+function showCash(F) {
+  var rows = cashflow(F, new Date()), names = DB.fixed.missing.map(function (m) { return m[0]; });
+  function minus(n) { return n ? '-' + money(n) : '0'; }
+  function bankP(n) { return n ? minus(n) : '缺'; }
+  function col(k) { return sumOf(rows, function (r) { return r[k]; }); }
+  main.append(el('p', { class: 'warn', text: '還缺銀行每月還本金額' + names.map(function (n) { return '、' + n; }).join('') + '，所以實際支出會比這裡多。' }),
+    el('div', { class: 'stats' }, stat('下個月（' + rows[0].ym.replace('-', '/') + '）', money(rows[0].net)), stat('12 個月合計', money(col('net')))),
+    el('div', {},
+      fold('每個月的淨現金流', '12 個月', function () { return list('net', ['月份', '>淨現金流（未含缺項）', '大筆支出'], rows, function (r) { return [r.ym.replace('-', '/'), money(r.net), r.notes.join('；')]; }, 6); }),
+      fold('收入和支出細項', '收租、利息、本金', function () {
+        return table(['月份', '>收租', '>租賃利息', '>租賃本金', '>銀行利息（推算）', '>銀行本金'].concat(names.map(function (n) { return '>' + n; }), ['>淨現金流（未含缺項）', '大筆支出']), rows.map(function (r) {
+          return [r.ym.replace('-', '/'), money(r.rent), minus(r.interest), minus(r.principal), minus(r.bank), bankP(r.bankPrincipal)].concat(r.missing.map(function (m) { return m ? '缺' : ''; }), [el('b', { text: money(r.net) }), r.notes.join('；')]);
+        }), [['合計', money(col('rent')), minus(col('interest')), minus(col('principal')), minus(col('bank')), bankP(col('bankPrincipal'))].concat(names.map(function () { return '缺'; }), [money(col('net')), ''])]);
+      })),
+    el('p', { class: 'small', text: '收租只有：' + DB.fixed.rent.map(function (r) { return r[0] + '每月 ' + money(r[1]); }).join('、') + '。這是 Access 寫死的數字，沒有資料表。固定看下個月起 12 個月。' }));
+}
+/* 專案頁裡和錢有關的三塊 */
+function projectMoney(p) {
+  var F = finance(), day = function (d) { return d ? d.replace(/-/g, '/') : ''; };
+  var deals = DB.T['取得合約'].filter(function (c) { return c.project === p.id; }), fees = DB.T['費用'].filter(function (f) { return f.project === p.id; });
+  var sets = DB.T['抵押設定'].filter(function (s) { return !s.end && s.assets.some(function (a) { return p.assets.indexOf(a) >= 0; }); });
+  function both(a, b) { return a === '' && b === '' ? '' : money((Number(a) || 0) + (Number(b) || 0)); }
+  var paid = sumOf(deals, function (c) { return c.total; }), spent = sumOf(fees, function (f) { return f.amount; });
+  return [
+    fold('取得合約', deals.length ? deals.length + ' 份' + (paid ? '，' + money(paid) : '') : '沒有', function () {
+      return deals.length ? list('deal', ['合約', '簽約日', '>合約總價', '>代書＋仲介費', '>稅金'], deals, function (c) { return [c.no, day(c.signed), Number(c.total) ? money(c.total) : '未填', both(c.scribe, c.agent), both(c.deedTax, c.gainTax)]; }) : el('p', { text: '沒有合約資料。' });
+    }),
+    fold('抵押和借款', sets.length ? sets.length + ' 筆設定' : '沒有', function () {
+      return sets.length ? list('set', ['權利人', '>設定金額', '設定日', '>借款餘額', '擔保'], sets, function (s) {
+        return [s.bank + (/抵押/.test(s.type) ? '' : '（' + s.type + '）'), money(s.amount), day(s.date), s.loans.length ? s.loans.map(function (l, i) { return [i ? el('br') : '', link(money(l.left), function () { go({ name: 'loan', id: l.id }); }), l.mine ? '' : el('span', { class: 'small', text: '（別人負擔）' })]; }) : '沒有對應的借款', lots(s.assets, 3)];
+      }) : el('p', { text: '沒有抵押設定。' });
+    }),
+    fold('費用', fees.length ? fees.length + ' 筆，' + money(spent) : '沒有', function () {
+      return fees.length ? list('fee', ['項目', '>金額', '類別', '備註'], fees, function (f) { return [f.vendor || f.kind, money(f.amount), f.kind, f.note]; }) : el('p', { text: 'Access 沒有這個專案的費用資料。' });
+    })];
+}
+
+/* ---------- 對外分享 ---------- */
+var SHARE_KINDS = [['含開價', '仲介：照報表，含開價和總價'], ['不含開價', '仲介：照報表，不含開價和總價'], ['含開價和抵押', '仲介：含開價，再加抵押設定'], ['銀行', '銀行：面積、公告現值、抵押，不含開價']];
+function shareBox(p) {
+  var box = el('section', { class: 'share' }), rowsBox = el('div', {}, el('p', { role: 'status', text: '讀取中…' })), msg = el('div', { role: 'status' });
+  var d = new Date(), two = function (n) { return ('0' + n).slice(-2); }; d.setMonth(d.getMonth() + 1);
+  var name = el('input', { type: 'text', maxlength: 40, placeholder: '例如：王先生' }), until = el('input', { type: 'date' }), kind = el('select', {}, el('option', { value: '', text: '請選擇' }), SHARE_KINDS.map(function (k) { return el('option', { value: k[0], text: k[1] }); })), btn = el('button', { type: 'button', class: 'go', text: '產生網址' });
+  until.value = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+  box.append(el('p', { class: 'small', text: '拿到網址的人不用登入就能看這個專案的土地資料，看不到完整姓名、成本、借款餘額和其他專案。停用或到期後就打不開。' }), rowsBox,
+    el('div', { class: 'form', style: 'align-items:flex-end' }, el('label', { class: 'grow' }, '給誰', name), el('label', {}, '版本', kind), el('label', {}, '到期日', until), btn), msg);
+  function url(code) { return new URL('share.html#' + code, location.href).href; }
+  function say(text, cls) { msg.textContent = ''; msg.append(el('p', { class: cls || null, text: text })); }
+  async function copy(code) {
+    try { await navigator.clipboard.writeText(url(code)); say('網址已複製，可以貼給對方。', 'good'); }
+    catch (e) { msg.textContent = ''; var i = el('input', { type: 'text', readonly: true, 'aria-label': '分享網址', style: 'width:100%;min-height:44px' }); i.value = url(code); msg.append(el('p', { text: '請自己複製這個網址：' }), i); i.select(); }
+  }
+  async function run(button, job) { if (button.disabled) return; button.disabled = true; try { await job(); } catch (e) { say(reason(e), 'warn'); } button.disabled = false; }
+  function draw(rows) {
+    rowsBox.textContent = '';
+    rowsBox.append(rows.length ? list('share', ['給誰', '版本', '到期日', '狀態', ''], rows, function (r) {
+      var stop = link('停用', function () { run(stop, async function () { draw(await server('stopShare', r.code)); say(r.name + ' 的網址已停用。', 'good'); }); });
+      return [r.name, r.kind, r.until.replace(/-/g, '/'), el('span', { class: 'tag ' + (r.state === '分享中' ? 'green' : 'gray'), text: r.state }),
+        r.state === '分享中' ? el('div', { class: 'actions' }, link('複製網址', function () { copy(r.code); }), el('a', { href: url(r.code), target: '_blank', rel: 'noopener', text: '看對方看到的' }), stop) : ''];
+    }) : el('p', { text: '還沒有分享給任何人。' }));
+  }
+  btn.addEventListener('click', function () { run(btn, async function () { var rows = await server('addShare', { project: p.id, name: name.value, kind: kind.value, until: until.value }); draw(rows); name.value = ''; say('網址做好了，按「複製網址」貼給對方。', 'good'); }); });
+  server('listShares', p.id).then(draw).catch(function (e) { rowsBox.textContent = ''; rowsBox.append(el('p', { class: 'warn', text: reason(e) })); });
+  return box;
 }
 
 /* ---------- 上傳謄本 ---------- */
@@ -681,7 +981,9 @@ function itemTable(doc, it) {
     rows.push(['抵押等他項', rightList(it.rights), last ? [rightList(last.rights), el('div', { class: 'small', text: '謄本 ' + roc(last.file.date) })] : '沒有謄本', last ? (sameRights(it.rights, last.rights) ? '相符' : bad('有變動')) : '']);
   }
   if (x.limited) rows.push(['限制登記', '有', '', bad('查封、假扣押、假處分或預告登記，請看謄本')]);
-  return el('section', {}, el('h3', { text: it.title }), table(['項目', '謄本上', '目前資料', '結果'], rows));
+  // 不同的項目寫在標題列，收合時也看得到
+  var diff = rows.filter(function (r) { return typeof r[3] === 'object'; }).map(function (r) { return r[0]; });
+  return fold(it.title, diff.length ? bad(diff.join('、') + '要確認') : '沒有要確認的', function () { return table(['項目', '謄本上', '目前資料', '結果'], rows); }, { free: true, open: doc.items.length === 1 });
 }
 
 function showUpload() {
@@ -736,7 +1038,7 @@ function showUpload() {
     if (plan.stop) { body.append(el('p', { class: 'warn', text: plan.stop })); return; }
     if (missing.length) body.append(el('p', { class: 'warn', text: '不在 Access：' + missing.map(function (x) { return x.title; }).join('、') + '。會存檔，但查詢畫面查不到。' }));
     var details = doc.items.map(function (it) { return itemTable(doc, it); }).filter(Boolean);
-    if (details.length) body.append(el('div', { class: 'cols' }, details));
+    if (details.length) body.append(el('div', { style: 'margin:16px 0' }, details));
     body.append(el('p', {}, el('b', { text: plan.cloud ? '放雲端。' : '不放雲端。' }), plan.why));
     plan.marks.forEach(function (m) { body.append(el('p', { text: '「' + m[2] + '」會改標示：' + (m[1] === '雲端' ? '已核對，沒有變動' : m[1].replace('雲端，', '')) })); });
 
@@ -775,11 +1077,11 @@ function showUpload() {
   }
 
   function drawOld() {
-    var list = outdated();
+    var rows = outdated();
     old.textContent = '';
-    if (!list.length) return;
-    old.append(el('h2', { text: '可移除的舊檔（' + list.length + ' 份）' }), el('p', { class: 'small', text: '裡面每一筆地號，雲端都有更新的謄本。先下載到電腦，再按移除，檔案會進雲端垃圾桶，30 天內可以救回。讀到的資料會留著。' }),
-      table(['檔名', '專案', '上傳人', ''], list.map(function (f) {
+    if (!rows.length) return;
+    old.append(fold('可移除的舊檔', rows.length + ' 份', function () { return [el('p', { class: 'small', text: '裡面每一筆地號，雲端都有更新的謄本。先下載到電腦，再按移除，檔案會進雲端垃圾桶，30 天內可以救回。讀到的資料會留著。' }),
+      list('old', ['檔名', '專案', '上傳人', ''], rows, function (f) {
         var msg = el('span', { class: 'small', role: 'status' });
         var remove = link('移除', async function () {
           if (busy) return;
@@ -789,25 +1091,31 @@ function showUpload() {
           busy = false;
         });
         return [driveLink(f), DB.project[f.project] ? DB.project[f.project].title : '', f.by, [el('a', { href: gUrl('https://drive.google.com/uc?export=download&id=' + encodeURIComponent(f.file)), target: '_blank', rel: 'noopener', text: '下載' }), ' ', remove, ' ', msg]];
-      })));
+      })]; }));
   }
 }
 
 
 /* ---------- 更新資料 ---------- */
-/* 財產.accdb 在瀏覽器裡讀，只送出需要的欄位；證號、合約金額和借款不會離開電腦。 */
+/* 財產.accdb 在瀏覽器裡讀，只送出需要的欄位；證號、統編和電話不會離開電腦。 */
 function fromAccess(db) {
   function rows(name) { return db.getTable(name).getData(); }
   function map(name, key, val) { var m = {}; rows(name).forEach(function (r) { m[r[key]] = val ? r[val] : r; }); return m; }
   function day(d) { return d instanceof Date ? d.toISOString().slice(0, 10) : ''; }
   function num(v) { return v === null || v === undefined || v === '' ? '' : Number(v); }
-  var kind = map('資產類別', '資產別ID', '資產別'), plan = map('策略定位表', '策略定位ID', '名稱'), deal = map('取得合約', '合約ID');
+  var kind = map('資產類別', '資產別ID', '資產別'), plan = map('策略定位表', '策略定位ID', '名稱'), deal = map('取得合約', '合約ID'), cost = map('費用類別表', '費用類別ID', '名稱');
   var T = {
-    '專案': rows('專案主表').map(function (r) { return [r['專案ID'], r['專案名稱'], r['專案狀態'], plan[r['策略定位ID']], r['備註'], '']; }),
+    '專案': rows('專案主表').map(function (r) { return [r['專案ID'], r['專案名稱'], r['專案狀態'], plan[r['策略定位ID']], r['備註'], '', num(r['每坪開價'])]; }),
     '資產': rows('資產').map(function (r) { return [r['資產ID'], kind[r['資產別ID']], r['縣市'], r['鄉鎮市區'], r['地段'], r['地號'], '', r['座落地址'], num(r['總面積']), r['使用分區'], r['使用地類別'], r['現況狀態'], r['備註']]; }),
     '持有明細': rows('合約土地').map(function (r) { var c = deal[r['合約ID']] || {}; return [r['明細ID'], r['土地ID'], c['專案ID'], c['合約編號'], r['所有人ID'], num(r['分子']), num(r['分母']), num(r['取得面積'])]; }),
     '所有人': rows('所有人').map(function (r) { return [r['所有人ID'], r['姓名'], r['遮罩姓名']]; }),
-    '地價紀錄': rows('地價紀錄').map(function (r) { return [r['紀錄ID'], r['資產ID'], r['資料來源'], day(r['更新日期']), r['公告現值年月'], num(r['公告現值單價']), num(r['公告現值總額']), r['申報地價年月'], num(r['申報地價單價']), r['謄本種類碼'], r['備註'], '']; })
+    '地價紀錄': rows('地價紀錄').map(function (r) { return [r['紀錄ID'], r['資產ID'], r['資料來源'], day(r['更新日期']), r['公告現值年月'], num(r['公告現值單價']), num(r['公告現值總額']), r['申報地價年月'], num(r['申報地價單價']), r['謄本種類碼'], r['備註'], '']; }),
+    '借款': rows('聯徵借款').map(function (r) { return [r['聯徵ID'], r['所有人ID'], r['機構'], r['資料月份'], num(r['訂約金額']), num(r['借款餘額']), num(r['逾期金額']), r['科目'], r['資金用途'], r['設定ID'], r['備註'], num(r['利率']), r['利率來源']]; }),
+    '還款明細': rows('還款明細').map(function (r) { return [r['還款ID'], r['聯徵ID'], r['期別'], day(r['還款日']), num(r['應繳']), num(r['本金']), num(r['利息']), num(r['餘額']), r['來源']]; }),
+    '抵押設定': rows('抵押設定').map(function (r) { return [r['設定ID'], r['銀行'], r['權利種類'], num(r['設定金額']), r['收件字號'], r['證明書字號'], day(r['設定日期']), day(r['確定期日']), day(r['塗銷日期']), r['備註'], r['塗銷原因']]; }),
+    '擔保物': rows('貸款擔保物').map(function (r) { return [r['擔保ID'], r['資產ID'], day(r['解除日期']), r['設定ID'], r['順位手填']]; }),
+    '取得合約': rows('取得合約').map(function (r) { return [r['合約ID'], r['專案ID'], r['合約編號'], r['賣方姓名'], day(r['簽約日期']), day(r['過戶日期']), num(r['合約總價']), num(r['代書費']), num(r['仲介費']), num(r['契稅']), num(r['土地增值稅']), num(r['土地價格']), num(r['房屋價格']), r['備註']]; }),
+    '費用': rows('費用主表').map(function (r) { return [r['費用ID'], r['專案ID'], r['廠商名稱'], num(r['合約金額']), day(r['簽約日期']), day(r['完成日期']), r['備註'], cost[r['費用類別ID']], r['指定所有人ID']]; })
   };
   Object.keys(T).forEach(function (n) { T[n] = T[n].map(function (r) { return r.map(function (v) { return v === null || v === undefined ? '' : v; }); }); });
   return T;
@@ -864,12 +1172,17 @@ function showUpdate() {
       var r = next[t][id];
       if (t === '資產') return asset(id);
       if (t === '專案' || t === '所有人') return r ? r[1] : old[t][id] ? old[t][id].name : 'ID ' + id;
+      if (r && t === '借款') return r[2] + '（ID ' + id + '）';
+      if (r && t === '還款明細') { var l = next['借款'][r[1]]; return (l ? l[2] : '借款 ' + r[1]) + ' 第 ' + r[2] + ' 期'; }
+      if (r && t === '抵押設定') return r[1] + '（ID ' + id + '）';
+      if (r && (t === '取得合約' || t === '費用')) return r[2] + '（ID ' + id + '）';
       return r ? asset(r[1]) + '（ID ' + id + '）' : 'ID ' + id;
     }
-    function part(title, heads, rows) { if (rows.length) out.append(el('h2', { text: title, style: 'margin-top:20px' }), table(heads, rows.slice(0, 300)), rows.length > 300 ? el('p', { class: 'small', text: '只列前 300 筆，共 ' + rows.length + ' 筆。' }) : ''); }
-    part('修改', ['標的', '資料表', '欄位', '試算表現在', 'Access'], c.changed.map(function (x) { return [name(x[0], x[1]), x[0], x[2], String(x[3]) || '空白', String(x[4]) || '空白']; }));
-    part('新增', ['標的', '資料表'], c.added.map(function (x) { return [name(x[0], x[1]), x[0]]; }));
-    part('Access 已刪除', ['標的', '資料表'], c.deleted.map(function (x) { return [name(x[0], x[1]), x[0]]; }));
+    function part(title, heads, items, row) { if (items.length) out.append(fold(title, items.length + (title === '修改' ? ' 格' : ' 筆'), function () { return list(title, heads, items, row, 10); }, { free: true })); }
+    seen().shown = {};
+    part('修改', ['標的', '資料表', '欄位', '試算表現在', 'Access'], c.changed, function (x) { return [name(x[0], x[1]), x[0], x[2], String(x[3]) || '空白', String(x[4]) || '空白']; });
+    part('新增', ['標的', '資料表'], c.added, function (x) { return [name(x[0], x[1]), x[0]]; });
+    part('Access 已刪除', ['標的', '資料表'], c.deleted, function (x) { return [name(x[0], x[1]), x[0]]; });
     var remove = el('input', { type: 'checkbox' });
     if (c.deleted.length) out.append(el('p', {}, el('label', {}, remove, ' 同時從試算表移除這 ' + c.deleted.length + ' 筆（不勾就先保留）')));
     var btn = el('button', { type: 'button', class: 'go', style: 'margin-top:16px', text: n ? '確認更新' : '重做核對表' }), msg = el('p', { role: 'status' });
@@ -889,12 +1202,12 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, update: showUpdate };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, loan: function () { showLoan(view.id); }, update: showUpdate };
 function draw() {
   if (!DB.edit && (view.name === 'upload' || view.name === 'update')) view = { name: 'search' };
   main.textContent = '';
   VIEWS[view.name]();
-  var tab = { asset: 'search', project: 'projects' }[view.name] || view.name;
+  var tab = { asset: 'search', project: 'projects', loan: 'finance' }[view.name] || view.name;
   document.querySelectorAll('[data-go]').forEach(function (b) { if (b.dataset.go === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   window.scrollTo(0, view.scroll || 0);
 }
@@ -904,7 +1217,7 @@ function go(next) {
   HOST.go(view, next);
   view = next; draw();
 }
-document.querySelectorAll('[data-go]').forEach(function (b) { b.addEventListener('click', function () { go({ name: b.dataset.go }); }); });
+document.querySelectorAll('[data-go]').forEach(function (b) { b.addEventListener('click', function () { if (busy) return; SEEN = {}; go({ name: b.dataset.go }); }); });
 HOST.onBack(function (state) { if (!DB || busy) return; view = state && VIEWS[state.name] ? state : { name: 'search' }; draw(); });
 
 server('getData').then(function (data) {

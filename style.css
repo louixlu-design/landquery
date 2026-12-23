@@ -45,6 +45,21 @@ td .link, th .link { min-height: 0; }
 .form input, .form select { min-height: 44px; padding: 0 12px; border: 1px solid #B9C3BD; border-radius: 6px; background: #fff; color: #1C2521; font-size: 15px; max-width: 100%; }
 .drop { display: block; width: 100%; padding: 28px 20px; border: 2px dashed #B9C3BD; border-radius: 8px; background: #fff; cursor: pointer; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.tabs button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px; background: #E4E7E5; color: #424B46; cursor: pointer; }
+.tabs button[aria-pressed=true] { background: #DDF3E3; color: #14532D; font-weight: 700; }
+tr.strong > * { font-weight: 700; background: #F8FAF8; }
+.fold { margin-bottom: 12px; border: 1px solid #D9DFDB; border-radius: 8px; background: #fff; }
+.fold > summary { display: flex; align-items: center; gap: 4px 14px; min-height: 56px; padding: 8px 18px; cursor: pointer; list-style: none; border-radius: 8px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: '▸'; color: #1B5B47; }
+.fold[open] > summary::before { content: '▾'; }
+.fold > summary:hover { background: #F8FAF8; }
+.fold > summary b { font-size: 17px; }
+.fold > summary .hint { margin-left: auto; text-align: right; font-size: 14px; color: #53605A; font-variant-numeric: tabular-nums; }
+.fold > .in { padding: 14px 18px; border-top: 1px solid #E6EAE7; }
+.fold > .in > :first-child { margin-top: 0; } .fold > .in > :last-child { margin-bottom: 0; }
+.more { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; margin: 4px 0; font-size: 14px; color: #53605A; }
 .cards { display: none; }
 .card { display: block; width: 100%; text-align: left; padding: 14px 16px; margin-bottom: 12px; background: #fff; border: 1px solid #D9DFDB; border-radius: 8px; cursor: pointer; color: inherit; }
 .card b { font-size: 17px; } .card div { display: flex; justify-content: space-between; gap: 8px; }
