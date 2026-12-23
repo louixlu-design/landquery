@@ -508,7 +508,7 @@ function showProject(id) {
   var land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
   main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title, style: 'margin-bottom:4px' }), stateLine(p),
     p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), stat('使用分區', zoneText(p, mine)), stat('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填'), p.strategy ? stat('定位', p.strategy) : '') : '');
-  main.append(projectTodos(p));
+  main.append(el('div', { class: 'duo' }, projectTodos(p), projectMap(p)));
   main.append(el('div', {},
     projectPrices(p), projectNotes(p),
     fold('地號和面積', p.assets.length + ' 筆', function () {
@@ -1581,6 +1581,76 @@ function showAccess() {
       }, { free: true })));
   }
   server('listAccess').then(draw).catch(function (e) { body.textContent = ''; body.append(el('p', { class: 'warn', text: reason(e) })); });
+}
+/* ---------- 地籍圖 ---------- */
+/* 打開專案就讀，最新一張直接看得到。同一次登入讀過的留著，重新整理會再查一次雲端。 */
+var MAPS = {}, MAP_PICS = {};
+function mapPic(pid, key) {
+  var k = pid + '|' + key;
+  if (!MAP_PICS[k]) MAP_PICS[k] = server('getMap', pid, key).catch(function (e) { delete MAP_PICS[k]; return { error: reason(e) }; });
+  return MAP_PICS[k];
+}
+function mapName(m) { return m.date ? slash(m.date) : '沒有日期'; }
+async function openMap(pid, m, btn, warn) {
+  if (btn.disabled) return;
+  var tab = window.open('', '_blank'), old = btn.textContent;
+  warn.textContent = ''; btn.disabled = true; btn.textContent = '開啟中…';
+  try {
+    var r = await server('getMap', pid, m.key, true), url = URL.createObjectURL(new File([Uint8Array.from(atob(r.base64), function (c) { return c.charCodeAt(0); })], r.name, { type: r.type }));
+    if (tab && !tab.closed) tab.location.href = url;
+    else { var a = el('a', { href: url, download: r.name }); document.body.append(a); a.click(); a.remove(); }
+  } catch (e) { if (tab) tab.close(); warn.append(el('p', { class: 'warn', role: 'alert', text: reason(e) })); }
+  btn.disabled = false; btn.textContent = old;
+}
+/* 放大：圖用原本大小，框裡可以上下左右移動；要更清楚就開原檔。 */
+function bigMap(pid, m, pic) {
+  var warn = el('div', {}), open = el('button', { type: 'button', class: 'go line', text: '打開原檔' }), close = el('button', { type: 'button', class: 'go', text: '關閉' });
+  var box = el('dialog', { class: 'photobox mapbox', 'aria-label': '地籍圖' }, el('div', { class: 'mapfull', tabindex: '0' }, el('img', { src: picSrc(pic), alt: m.name })), el('p', { class: 'small', text: m.name }), warn, el('div', { class: 'actions' }, open, close));
+  open.addEventListener('click', function () { openMap(pid, m, open, warn); });
+  close.addEventListener('click', function () { box.close(); });
+  box.addEventListener('click', function (e) { if (e.target === box) box.close(); });
+  box.addEventListener('close', function () { box.remove(); });
+  document.body.append(box); box.showModal();
+}
+function mapShow(pid, m, box, given) {
+  box.textContent = ''; box.append(el('p', { class: 'small', role: 'status', text: '讀取地籍圖…' }));
+  (given ? Promise.resolve(given) : mapPic(pid, m.key)).then(function (pic) {
+    var warn = el('div', {}), open = link('打開原檔', function () { openMap(pid, m, open, warn); });
+    box.textContent = '';
+    if (pic.error) box.append(el('p', { class: 'warn', text: pic.error }));
+    else box.append(el('button', { type: 'button', class: 'mapview', 'aria-label': '放大 ' + m.name, on: { click: function () { bigMap(pid, m, pic); } } }, el('img', { src: picSrc(pic), alt: m.name })));
+    box.append(el('p', { class: 'small' }, m.name, '　', open), warn);
+  });
+}
+/* 有登記地號的圖才比得出來；有一張沒登記，就不能說哪筆不在圖上。 */
+function offMap(p, maps) {
+  var on = {}, sure = maps.length > 0;
+  maps.forEach(function (m) { var d = m.doc && DB.docs.filter(function (x) { return x.id === m.doc; })[0]; if (!d || !d.targets.length) { sure = false; return; } d.targets.forEach(function (t) { on[t.asset] = true; }); });
+  return sure ? p.lands.filter(function (a) { return !on[a.id]; }) : [];
+}
+function projectMap(p) {
+  if (!p.lands.length) return '';
+  var body = el('div', {}, el('p', { class: 'small', role: 'status', text: '讀取地籍圖…' })), box = el('div', { class: 'job map' }, el('h2', { text: '地籍圖' }), body);
+  function draw(d) {
+    body.textContent = '';
+    if (d.warn) body.append(el('p', { class: 'warn', text: d.warn }));
+    var cad = d.cads.length ? fold('CAD 檔', d.cads.length + ' 個', function () { return [el('p', { class: 'small', text: '網頁不能預覽 CAD，請到雲端資料夾下載。' }), el('div', {}, d.cads.map(function (n) { return el('p', { text: n }); }))]; }, { free: true }) : '';
+    if (!d.maps.length) { body.append(el('p', { text: d.cads.length ? '只有 CAD 檔，網頁不能預覽。' : '雲端還沒有地籍圖。' }), cad); return; }
+    var first = el('div', {}), off = offMap(p, d.maps);
+    body.append(first);
+    mapShow(p.id, d.maps[0], first, d.pic);
+    if (off.length) body.append(el('p', { class: 'small', text: '圖上沒有標到：' + off.slice(0, 6).map(function (a) { return a.title; }).join('、') + (off.length > 6 ? ' 等 ' + off.length + ' 筆' : '') }));
+    if (d.maps.length > 1) body.append(fold('其他地籍圖', (d.maps.length - 1) + ' 張', function () {
+      return el('div', {}, d.maps.slice(1).map(function (m) { return fold(mapName(m), '', function () { var one = el('div', {}); mapShow(p.id, m, one); return one; }, { free: true, one: true }); }));
+    }, { free: true }));
+    body.append(cad);
+  }
+  function load() {
+    if (!MAPS[p.id]) MAPS[p.id] = server('listMaps', p.id);
+    MAPS[p.id].then(draw, function (e) { delete MAPS[p.id]; body.textContent = ''; body.append(el('p', { class: 'warn', role: 'alert', text: '地籍圖沒讀到：' + reason(e) }), link('再試一次', function () { body.textContent = '讀取地籍圖…'; load(); })); });
+  }
+  load();
+  return box;
 }
 
 /* ---------- 上傳謄本 ---------- */

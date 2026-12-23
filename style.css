@@ -70,8 +70,13 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 /* 建案 */
 .fact { margin: 0 0 8px; overflow-wrap: anywhere; } .fact > span:first-child { margin-right: 10px; font-size: 14px; color: #53605A; } .what { margin-right: 14px; } .go:disabled { opacity: .45; cursor: default; }
 .rows .rows > .fold > .in { background: #fff; }
+/* 專案頁：待辦和地籍圖，寬螢幕並排 */
+.duo { display: grid; gap: 24px; margin: 24px 0 28px; } .duo > .job { margin: 0; min-width: 0; } .duo h2 { margin: 0; font-size: 19px; }
+@media (min-width: 1000px) { .duo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } .duo > :only-child { grid-column: 1 / -1; } }
+.mapview { display: block; width: 100%; margin: 12px 0 8px; padding: 0; border: 1px solid #D9DFDB; border-radius: 6px; background: #fff; cursor: zoom-in; } .mapview img { display: block; width: 100%; max-height: 420px; object-fit: contain; }
+.map .small { overflow-wrap: anywhere; } .mapfull { max-height: 72vh; overflow: auto; border: 1px solid #D9DFDB; } .mapfull img { display: block; max-width: none; margin: auto; }
 select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
-.todos { margin-bottom: 28px; } .todos > .fold, .todos .more + .fold { margin-top: 16px; }
+.todos > .fold, .todos .more + .fold { margin-top: 16px; }
 .switches { display: grid; gap: 0 28px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
 .switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 8px 0; border: 0; border-bottom: 1px solid #D9DFDB; background: none; color: inherit; text-align: left; cursor: pointer; }
 .switch .what { display: grid; } .switch:disabled { cursor: default; opacity: .55; }
