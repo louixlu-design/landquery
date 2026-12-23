@@ -1,13 +1,14 @@
 (function () {
 'use strict';
 if (window.top !== window.self) return;
+document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>財產查詢</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
 var DB = null, view = { name: 'search' }, query = { q: '', owner: '', kind: '', state: '' }, busy = false;
 var PING = 0.3025;
 
 /* GitHub 版：先用 Google 登入拿到身分憑證，每次呼叫後端都帶上。憑證只放在記憶體，關掉網頁就沒了。 */
 var HOST = (function () {
-  var CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false;
+  var CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false, cover = document.getElementById('cover');
 
   function read(jwt) {
     var b = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
@@ -27,14 +28,15 @@ var HOST = (function () {
   /* 登入畫面蓋在上面，不清掉後面的內容；憑證一小時到期時，正在核對的謄本不會不見。 */
   function signIn(note) {
     if (waiting) return waiting;
-    waiting = gsi().then(function (id) {
+    waiting = (cover ? opened(note) : gsi()).then(function (id) {
       return new Promise(function (ok) {
-        var spot = el('div', { class: 'gbtn' });
-        var box = el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '財產查詢' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot));
-        document.body.append(box);
+        var spot = el('div', { class: 'gbtn' }), front = cover;
+        if (front) { front.querySelector('.enter').hidden = true; front.querySelector('.in').append(spot); }
+        var box = front || el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '財產查詢' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot));
+        if (!front) document.body.append(box);
         function done(r) {
           token = r.credential; claims = read(token);
-          box.remove(); waiting = null; ok();
+          spot.remove(); box.remove(); cover = null; waiting = null; ok();
         }
         HOST.done = done;
         if (!started) { started = true; id.initialize({ client_id: CFG.clientId, callback: function (r) { HOST.done(r); }, auto_select: true, cancel_on_tap_outside: false }); }
@@ -44,6 +46,18 @@ var HOST = (function () {
     });
     waiting.catch(function () { waiting = null; });
     return waiting;
+  }
+  /* 封面是公開的，只有公司名稱。按了「登入」才載入 Google 登入。 */
+  function opened(note) {
+    var btn = cover.querySelector('.enter'), msg = cover.querySelector('.note');
+    btn.hidden = false; msg.textContent = note || '';
+    return new Promise(function (ok) {
+      btn.onclick = function () {
+        btn.disabled = true;
+        gsi().then(ok, function (e) { msg.textContent = reason(e); }).then(function () { btn.disabled = false; });
+      };
+      if (note) btn.click();
+    });
   }
   async function send(fn, args) {
     var res;
@@ -71,6 +85,9 @@ var HOST = (function () {
     sheet: function (db) { return db.sheet; },
     email: function () { return claims.email || ''; },
     ready: function () {
+      document.title = '財產查詢';
+      try { localStorage.setItem('own', '1'); } catch (e) { /* 存不了就算了，只是自己開分享網址也會被計次 */ }
+      document.querySelector('header').hidden = false;
       var who = document.getElementById('who');
       who.append(' ', link('登出', function () { google.accounts.id.disableAutoSelect(); location.reload(); }));
     }
@@ -633,13 +650,9 @@ function projectMoney(p) {
 
 /* ---------- 對外分享 ---------- */
 var SHARE_KINDS = [['含開價', '仲介：照報表，含開價和總價'], ['不含開價', '仲介：照報表，不含開價和總價'], ['含開價和抵押', '仲介：含開價，再加抵押設定'], ['銀行', '銀行：面積、公告現值、抵押，不含開價']];
-function shareBox(p) {
+/* p 是專案；沒給就列出所有專案的分享。 */
+function shareBox(p, loaded) {
   var box = el('section', { class: 'share' }), rowsBox = el('div', {}, el('p', { role: 'status', text: '讀取中…' })), msg = el('div', { role: 'status' });
-  var d = new Date(), two = function (n) { return ('0' + n).slice(-2); }; d.setMonth(d.getMonth() + 1);
-  var name = el('input', { type: 'text', maxlength: 40, placeholder: '例如：王先生' }), until = el('input', { type: 'date' }), kind = el('select', {}, el('option', { value: '', text: '請選擇' }), SHARE_KINDS.map(function (k) { return el('option', { value: k[0], text: k[1] }); })), btn = el('button', { type: 'button', class: 'go', text: '產生網址' });
-  until.value = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
-  box.append(el('p', { class: 'small', text: '拿到網址的人不用登入就能看這個專案的土地資料，看不到完整姓名、成本、借款餘額和其他專案。停用或到期後就打不開。' }), rowsBox,
-    el('div', { class: 'form', style: 'align-items:flex-end' }, el('label', { class: 'grow' }, '給誰', name), el('label', {}, '版本', kind), el('label', {}, '到期日', until), btn), msg);
   function url(code) { return new URL('share.html#' + code, location.href).href; }
   function say(text, cls) { msg.textContent = ''; msg.append(el('p', { class: cls || null, text: text })); }
   async function copy(code) {
@@ -647,18 +660,124 @@ function shareBox(p) {
     catch (e) { msg.textContent = ''; var i = el('input', { type: 'text', readonly: true, 'aria-label': '分享網址', style: 'width:100%;min-height:44px' }); i.value = url(code); msg.append(el('p', { text: '請自己複製這個網址：' }), i); i.select(); }
   }
   async function run(button, job) { if (button.disabled) return; button.disabled = true; try { await job(); } catch (e) { say(reason(e), 'warn'); } button.disabled = false; }
+  async function load() { var rows = await server('listShares', p ? p.id : ''); draw(rows); if (loaded) loaded(rows); }
+  function card(r) {
+    var j = DB.project[r.project], live = r.state === '分享中', tags = [];
+    if (!live) tags.push(['gray', r.state]); else if (soon(r)) tags.push(['red', '快到期']);
+    if (live && !r.opens.length) tags.push(['blue', '沒開過']); else if (r.opens.length) tags.push(['green', '開過 ' + r.opens.length + ' 次']);
+    return fold(r.name, [p || !j ? '' : j.title + '　', tags.map(function (t) { return [el('span', { class: 'tag ' + t[0], text: t[1] }), ' ']; })], function () {
+      var until = el('input', { type: 'date', 'aria-label': '新的到期日' }), peek = el('div', {});
+      until.value = r.until;
+      var longer = el('button', { type: 'button', class: 'go', text: '改到期日' }), stop = link('停用', function () { run(stop, async function () { await server('stopShare', r.code); await load(); say(r.name + ' 的網址已停用。', 'good'); }); });
+      var look = link('看對方看到的', function () { run(look, async function () { var v = await server('previewShare', { project: r.project, name: r.name, kind: r.kind, until: r.until }), page = el('div', { class: 'peek' }); shareShow(page, v); peek.textContent = ''; peek.append(page); }); });
+      longer.addEventListener('click', function () { run(longer, async function () { await server('extendShare', r.code, until.value); await load(); say(r.name + ' 的到期日改好了。', 'good'); }); });
+      return [table(['項目', '內容'], [['專案', j ? link(j.title, function () { go({ name: 'project', id: j.id }); }) : ''], ['版本', r.kind], ['給的日期', slash(r.made)], ['到期日', slash(r.until)],
+        ['第一次開啟', slash(r.opens[r.opens.length - 1] || '') || '沒開過'], ['最近一次開啟', slash(r.opens[0] || '') || '沒開過']].concat(r.late ? [['停用或到期後還來開', r.late + ' 次']] : [])),
+        r.opens.length > 1 ? fold('每次開啟的時間', r.opens.length + ' 次', function () { return list('opens' + r.code, ['時間'], r.opens, function (t) { return [slash(t)]; }); }, { free: true }) : '',
+        r.state !== '已停用' ? el('div', { class: 'form', style: 'align-items:flex-end' }, el('label', {}, '新的到期日', until), longer, el('div', { class: 'actions' }, live ? [link('複製網址', function () { copy(r.code); }), look] : '', stop)) : '', peek];
+    }, { free: true });
+  }
   function draw(rows) {
     rowsBox.textContent = '';
-    rowsBox.append(rows.length ? list('share', ['給誰', '版本', '到期日', '狀態', ''], rows, function (r) {
-      var stop = link('停用', function () { run(stop, async function () { draw(await server('stopShare', r.code)); say(r.name + ' 的網址已停用。', 'good'); }); });
-      return [r.name, r.kind, r.until.replace(/-/g, '/'), el('span', { class: 'tag ' + (r.state === '分享中' ? 'green' : 'gray'), text: r.state }),
-        r.state === '分享中' ? el('div', { class: 'actions' }, link('複製網址', function () { copy(r.code); }), el('a', { href: url(r.code), target: '_blank', rel: 'noopener', text: '看對方看到的' }), stop) : ''];
-    }) : el('p', { text: '還沒有分享給任何人。' }));
+    var on = rows.filter(function (r) { return r.state === '分享中'; }), off = rows.filter(function (r) { return r.state !== '分享中'; });
+    rowsBox.append(on.length ? pages(on.length, 5, 'share', function (n) { return on.slice(0, n).map(card); }) : el('p', { text: '目前沒有開放中的網址。' }));
+    if (off.length) rowsBox.append(fold('已停用或到期', off.length + ' 個', function () { return pages(off.length, 5, 'shareoff', function (n) { return off.slice(0, n).map(card); }); }, { free: true }));
   }
-  btn.addEventListener('click', function () { run(btn, async function () { var rows = await server('addShare', { project: p.id, name: name.value, kind: kind.value, until: until.value }); draw(rows); name.value = ''; say('網址做好了，按「複製網址」貼給對方。', 'good'); }); });
-  server('listShares', p.id).then(draw).catch(function (e) { rowsBox.textContent = ''; rowsBox.append(el('p', { class: 'warn', text: reason(e) })); });
+  if (p) box.append(el('p', { class: 'small', text: '拿到網址的人不用登入就能看這個專案的土地資料，看不到完整姓名、成本、借款餘額和其他專案。停用或到期後就打不開。' }));
+  box.append(rowsBox);
+  if (p) box.append(shareForm(p, run, async function () { await load(); say('網址做好了。點開「給誰」那一列，按「複製網址」貼給對方。', 'good'); }));
+  box.append(msg);
+  load().catch(function (e) { rowsBox.textContent = ''; rowsBox.append(el('p', { class: 'warn', text: reason(e) })); });
   return box;
 }
+function slash(t) { return String(t).replace(/-/g, '/'); }
+/* 7 天內到期 */
+function soon(r) { return new Date(r.until + 'T23:59:59') - new Date() < 7 * 864e5; }
+function showShares() {
+  var stats = el('div', { class: 'stats' });
+  main.append(el('h1', { text: '對外分享' }), stats, shareBox(null, function (rows) {
+    var on = rows.filter(function (r) { return r.state === '分享中'; });
+    stats.textContent = '';
+    stats.append(stat('開放中', on.length + ' 個'), stat('沒開過', on.filter(function (r) { return !r.opens.length; }).length + ' 個'), stat('7 天內到期', on.filter(soon).length + ' 個'));
+  }), el('p', { class: 'small', text: '要給新的人，到專案頁最下面「對外分享」產生。網址不用登入，紀錄只代表那個網址被打開，不能確定是本人。一分鐘內重複打開算一次；你自己登入過後台的瀏覽器打開不計次。' }),
+    el('div', { style: 'margin-top:28px' }, fold('後台登入紀錄', '', function () {
+      var out = el('div', {}, el('p', { role: 'status', text: '讀取中…' }));
+      server('listLogins').then(function (rows) {
+        out.textContent = '';
+        out.append(rows.length ? list('login', ['時間', '誰', '結果'], rows, function (r) { return [slash(r.at), r.who, r.ok ? '登入' : el('span', { class: 'tag red', text: '不在名單，被擋' })]; }) : el('p', { text: '還沒有紀錄。' }));
+      }).catch(function (e) { out.textContent = ''; out.append(el('p', { class: 'warn', text: reason(e) })); });
+      return out;
+    }, { free: true })));
+}
+/* 先預覽，確認後才產生網址。預覽後改了任何一格，就要重新預覽。 */
+function shareForm(p, run, done) {
+  var d = new Date(), two = function (n) { return ('0' + n).slice(-2); }; d.setMonth(d.getMonth() + 1);
+  var name = el('input', { type: 'text', maxlength: 40, placeholder: '例如：王先生' }), until = el('input', { type: 'date' }), kind = el('select', {}, el('option', { value: '', text: '請選擇' }), SHARE_KINDS.map(function (k) { return el('option', { value: k[0], text: k[1] }); }));
+  var look = el('button', { type: 'button', class: 'go', text: '先看對方會看到什麼' }), out = el('div', {});
+  until.value = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+  function clear() { out.textContent = ''; }
+  [name, until, kind].forEach(function (x) { x.addEventListener('input', clear); });
+  look.addEventListener('click', function () {
+    run(look, async function () {
+      var input = { project: p.id, name: name.value, kind: kind.value, until: until.value }, same = JSON.stringify(input);
+      clear();
+      var v = await server('previewShare', input);
+      if (JSON.stringify({ project: p.id, name: name.value, kind: kind.value, until: until.value }) !== same) return;
+      var page = el('div', { class: 'peek' }), ok = el('button', { type: 'button', class: 'go', text: '確認，產生網址' });
+      shareShow(page, v);
+      ok.addEventListener('click', function () { run(ok, async function () { await server('addShare', input); clear(); name.value = ''; await done(); }); });
+      out.append(el('p', {}, '還沒產生網址。下面框裡就是「', el('b', { text: input.name.trim() }), '」會看到的全部內容：'), page, el('div', { class: 'actions' }, ok, link('取消', clear)));
+    });
+  });
+  return el('div', {}, el('div', { class: 'form', style: 'align-items:flex-end' }, el('label', { class: 'grow' }, '給誰', name), el('label', {}, '版本', kind), el('label', {}, '到期日', until), look), out);
+}
+/* 分享的畫面。分享頁和後台的預覽用同一份，預覽看到的就是對方看到的。 */
+var shareShow = (function () {
+function el(tag, attrs) {
+  var e = document.createElement(tag);
+  Object.keys(attrs || {}).forEach(function (k) { if (k === 'text') e.textContent = attrs.text; else if (attrs[k]) e.setAttribute(k, attrs[k]); });
+  [].slice.call(arguments, 2).forEach(function add(c) { if (Array.isArray(c)) c.forEach(add); else if (c) e.appendChild(typeof c === 'object' ? c : document.createTextNode(String(c))); });
+  return e;
+}
+function num(n, d) { return Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function day(d) { return d.replace(/-/g, '/'); }
+function lot(no) { var p = no.split('-').map(Number); return p[0] * 10000 + (p[1] || 0); }
+function fold(title, hint, open, body) { return el('details', { class: 'fold', open: open ? 'open' : '' }, el('summary', {}, el('b', { text: title }), el('span', { class: 'hint', text: hint })), el('div', { class: 'in' }, body)); }
+/* 先列 10 筆，按了才列全部 */
+function rowsOf(items, make) {
+  var body = el('tbody', {}, items.slice(0, 10).map(make)), more = null;
+  if (items.length > 10) {
+    more = el('button', { type: 'button', class: 'link', text: '全部列出（共 ' + items.length + ' 筆）' });
+    more.addEventListener('click', function () { items.slice(10).forEach(function (r) { body.append(make(r)); }); more.remove(); });
+  }
+  return [body, more];
+}
+return function (main, v) {
+  function stat(label, value) { return el('div', {}, el('span', { text: label }), el('strong', { text: value })); }
+  var rows = v.rows.sort(function (a, b) { return a.house - b.house || (a.place < b.place ? -1 : a.place > b.place ? 1 : 0) || lot(a.no) - lot(b.no); });
+  var bank = rows.some(function (r) { return r.owners; });
+  function heads(names) { return el('thead', {}, el('tr', {}, names.map(function (h) { return el('th', { scope: 'col', class: h.charAt(0) === '>' ? 'n' : '', text: h.replace('>', '') }); }))); }
+  function td(text, n) { return el('td', { class: n ? 'n' : '', text: text }); }
+  var lands = rowsOf(rows, function (r) {
+    var kind = r.house ? '房屋' : '土地';
+    if (bank) return el('tr', {}, td(r.place), td(r.no || kind), td([r.zone, r.use].filter(Boolean).join('，')), td(r.area === '' ? '' : num(r.area, 2), 1), el('td', {}, r.owners.map(function (o) { return el('div', { text: o }); })), td(num(r.held, 2), 1),
+      r.unit ? el('td', { class: 'n' }, num(r.unit, 0), el('br'), el('span', { class: 'small', text: r.ym })) : td(r.house ? '' : '沒有謄本資料', 1));
+    return el('tr', {}, td(kind), td(r.place), td(r.no), td(r.zone), td(r.use), td(r.share >= 0.9995 ? '100%' : num(r.share * 100, 1) + '%', 1), td(num(r.held, 2), 1));
+  });
+  main.textContent = '';
+  main.append(el('h1', { text: '土地資料', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: '提供給：' + v.to + '　資料日期 ' + day(v.date) }),
+    el('div', { class: 'stats' }, stat('區域', v.town), stat('地段', v.section), bank ? '' : stat('待售坪數（坪）', num(v.land, 2)), v.ask ? stat('每坪開價（元/坪）', num(v.ask, 0)) : ''),
+    el('div', { class: 'stats' }, stat('土地面積（坪）', num(v.land, 2)), stat('房屋面積（坪）', v.house ? num(v.house, 2) : '無'), v.total ? stat('總價（元）', num(v.total, 0)) : ''),
+    v.house && !bank ? el('p', { class: 'small', text: '房屋面積只做記錄，不計入待售坪數。' }) : '',
+    fold('每筆土地和房屋', rows.length + ' 筆', true, [el('div', { class: 'box' }, el('table', {}, heads(bank ? ['地段／地址', '地號', '使用分區', '>總面積 ㎡', '所有權人、持分', '>持有坪數', '>公告現值／㎡'] : ['類別', '地段／地址', '地號', '使用分區', '使用地類別', '>持份', '>坪數']), lands[0])), lands[1]]),
+    !v.rights ? '' : fold('抵押設定（尚未塗銷、尚未解除）', v.rights.length ? v.rights.length + ' 筆' : '無設定', false, !v.rights.length ? el('p', { text: '無設定' }) :
+      el('div', { class: 'box' }, el('table', {}, heads(['權利人／擔保標的', '權利種類', '>設定金額', '設定日期', '收件字號']),
+        el('tbody', {}, v.rights.map(function (r) { return el('tr', {}, el('td', {}, r.holder, el('br'), el('span', { class: 'small', text: r.lots.join('、') })), el('td', { text: r.type }), el('td', { class: 'n', text: num(r.amount, 0) }), el('td', { text: day(r.date) }), el('td', { text: r.receipt })); }))))),
+    bank ? el('p', { class: 'small', text: '抵押設定依設定日期排列，順位以謄本為準。公告現值取自謄本，下面是公告年月。' }) : '',
+    el('p', { class: 'small', text: '僅供參考，實際以地政機關最新謄本為準。這個網址到 ' + day(v.until) + ' 為止，每次開啟會留下時間紀錄。' }));
+};
+})();
+
 
 /* ---------- 上傳謄本 ---------- */
 var PDF = (function () {
@@ -1202,9 +1321,9 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, loan: function () { showLoan(view.id); }, update: showUpdate };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, loan: function () { showLoan(view.id); }, update: showUpdate };
 function draw() {
-  if (!DB.edit && (view.name === 'upload' || view.name === 'update')) view = { name: 'search' };
+  if (!DB.edit && (view.name === 'upload' || view.name === 'update' || view.name === 'shares')) view = { name: 'search' };
   main.textContent = '';
   VIEWS[view.name]();
   var tab = { asset: 'search', project: 'projects', loan: 'finance' }[view.name] || view.name;
@@ -1224,7 +1343,7 @@ server('getData').then(function (data) {
   document.getElementById('who').textContent = '登入者：' + data.name;
   HOST.ready();
   DB = build(data);
-  document.querySelectorAll('[data-go=upload], [data-go=update]').forEach(function (b) { b.hidden = !DB.edit; });
+  document.querySelectorAll('[data-go=upload], [data-go=update], [data-go=shares]').forEach(function (b) { b.hidden = !DB.edit; });
   draw();
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }));

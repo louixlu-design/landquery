@@ -3,6 +3,8 @@
 'use strict';
 if (window.top !== window.self) return;
 var main = document.getElementById('main');
+/* 分享的畫面。分享頁和後台的預覽用同一份，預覽看到的就是對方看到的。 */
+var shareShow = (function () {
 function el(tag, attrs) {
   var e = document.createElement(tag);
   Object.keys(attrs || {}).forEach(function (k) { if (k === 'text') e.textContent = attrs.text; else if (attrs[k]) e.setAttribute(k, attrs[k]); });
@@ -12,7 +14,6 @@ function el(tag, attrs) {
 function num(n, d) { return Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
 function day(d) { return d.replace(/-/g, '/'); }
 function lot(no) { var p = no.split('-').map(Number); return p[0] * 10000 + (p[1] || 0); }
-function say(text) { main.textContent = ''; main.append(el('h1', { text: '土地資料' }), el('p', { class: 'warn', role: 'status', text: text })); }
 function fold(title, hint, open, body) { return el('details', { class: 'fold', open: open ? 'open' : '' }, el('summary', {}, el('b', { text: title }), el('span', { class: 'hint', text: hint })), el('div', { class: 'in' }, body)); }
 /* 先列 10 筆，按了才列全部 */
 function rowsOf(items, make) {
@@ -23,9 +24,7 @@ function rowsOf(items, make) {
   }
   return [body, more];
 }
-/* 列印時不能少資料：全部打開再印 */
-window.addEventListener('beforeprint', function () { document.querySelectorAll('details').forEach(function (d) { d.open = true; }); document.querySelectorAll('.in .link').forEach(function (b) { b.click(); }); });
-function show(v) {
+return function (main, v) {
   function stat(label, value) { return el('div', {}, el('span', { text: label }), el('strong', { text: value })); }
   var rows = v.rows.sort(function (a, b) { return a.house - b.house || (a.place < b.place ? -1 : a.place > b.place ? 1 : 0) || lot(a.no) - lot(b.no); });
   var bank = rows.some(function (r) { return r.owners; });
@@ -38,7 +37,7 @@ function show(v) {
     return el('tr', {}, td(kind), td(r.place), td(r.no), td(r.zone), td(r.use), td(r.share >= 0.9995 ? '100%' : num(r.share * 100, 1) + '%', 1), td(num(r.held, 2), 1));
   });
   main.textContent = '';
-  main.append(el('h1', { text: '土地資料', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: '資料日期 ' + day(v.date) }),
+  main.append(el('h1', { text: '土地資料', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: '提供給：' + v.to + '　資料日期 ' + day(v.date) }),
     el('div', { class: 'stats' }, stat('區域', v.town), stat('地段', v.section), bank ? '' : stat('待售坪數（坪）', num(v.land, 2)), v.ask ? stat('每坪開價（元/坪）', num(v.ask, 0)) : ''),
     el('div', { class: 'stats' }, stat('土地面積（坪）', num(v.land, 2)), stat('房屋面積（坪）', v.house ? num(v.house, 2) : '無'), v.total ? stat('總價（元）', num(v.total, 0)) : ''),
     v.house && !bank ? el('p', { class: 'small', text: '房屋面積只做記錄，不計入待售坪數。' }) : '',
@@ -47,17 +46,29 @@ function show(v) {
       el('div', { class: 'box' }, el('table', {}, heads(['權利人／擔保標的', '權利種類', '>設定金額', '設定日期', '收件字號']),
         el('tbody', {}, v.rights.map(function (r) { return el('tr', {}, el('td', {}, r.holder, el('br'), el('span', { class: 'small', text: r.lots.join('、') })), el('td', { text: r.type }), el('td', { class: 'n', text: num(r.amount, 0) }), el('td', { text: day(r.date) }), el('td', { text: r.receipt })); }))))),
     bank ? el('p', { class: 'small', text: '抵押設定依設定日期排列，順位以謄本為準。公告現值取自謄本，下面是公告年月。' }) : '',
-    el('p', { class: 'small', text: '僅供參考，實際以地政機關最新謄本為準。這個網址到 ' + day(v.until) + ' 為止。' }));
+    el('p', { class: 'small', text: '僅供參考，實際以地政機關最新謄本為準。這個網址到 ' + day(v.until) + ' 為止，每次開啟會留下時間紀錄。' }));
+};
+})();
+
+function say(text) {
+  main.textContent = '';
+  var h = document.createElement('h1'), p = document.createElement('p');
+  h.textContent = '土地資料'; p.textContent = text; p.className = 'warn'; p.setAttribute('role', 'status');
+  main.append(h, p);
 }
+/* 列印時不能少資料：全部打開再印 */
+window.addEventListener('beforeprint', function () { document.querySelectorAll('details').forEach(function (d) { d.open = true; }); document.querySelectorAll('.in .link').forEach(function (b) { b.click(); }); });
 async function load() {
   var code = location.hash.slice(1);
   if (!/^[0-9a-f]{64}$/.test(code)) return say('網址不完整，請向提供網址的人再要一次。');
+  var own = false;
+  try { own = localStorage.getItem('own') === '1'; } catch (e) { own = false; }   // 登入過後台的瀏覽器，不算對方開啟
   try {
-    var res = await fetch(window.APP_CONFIG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ share: code }) });
+    var res = await fetch(window.APP_CONFIG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(own ? { share: code, own: true } : { share: code }) });
     var out = JSON.parse(await res.text());
     if (out.error) throw new Error(out.error);
     if (!out.value) return say('這個網址已停用或過期，請向提供網址的人再要一次。');
-    show(out.value);
+    shareShow(main, out.value);
   } catch (e) { say('資料讀取失敗，請稍後再試。'); }
 }
 window.addEventListener('hashchange', load);
