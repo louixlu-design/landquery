@@ -66,6 +66,8 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 .card b { font-size: 17px; } .card div { display: flex; justify-content: space-between; gap: 8px; }
 [hidden] { display: none !important; }
 @media (max-width: 700px) {
+  nav { width: 100%; gap: 0; justify-content: space-between; overflow-x: auto; }
+  nav button { padding: 0 6px; font-size: 15px; white-space: nowrap; }
   header { padding: 6px 16px; } main { padding: 20px 16px 32px; } h1 { font-size: 22px; }
   .right { margin-left: 0; width: 100%; justify-content: space-between; }
   .cards { display: block; } .wide { display: none; } .stats { gap: 12px 28px; } .stats strong { font-size: 20px; }
