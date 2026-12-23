@@ -276,6 +276,7 @@ function build(data) {
     p.missing = p.lands.filter(function (a) { return !a.date; });
   });
   db.assets.sort(byPlace);
+  db.places = data.places ? data.places.rows.map(readPlace) : []; db.placeError = data.places && data.places.error || '';
   db.prices = data.prices ? data.prices.rows.map(readPrice) : []; db.priceError = data.prices && data.prices.error || ''; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
   db.notes = readNotes(data.notes, data.logs); db.noteError = [data.notes, data.logs].map(function (x) { return x && x.error || ''; }).filter(Boolean).join(' ');
   db.building = data.building ? readBuilding(data.building) : null;
@@ -511,6 +512,7 @@ function showProject(id) {
   main.append(el('div', { class: 'duo' }, projectTodos(p), projectMap(p)));
   main.append(el('div', {},
     projectPrices(p), projectNotes(p),
+    projectPlace(p),
     fold('地號和面積', p.assets.length + ' 筆', function () {
       return p.assets.length ? list('asset', ['標的', '>總面積 ㎡', '>本專案持有 ㎡', '>坪', '謄本日期'], p.assets, function (a) {
         return [link(a.title, function () { go({ name: 'asset', id: a.id }); }), m2(a.area), m2(mine(a)), ping(mine(a)), a.kind === '車輛' ? '' : docTag(a.date)];
@@ -1537,6 +1539,64 @@ function projectPrices(p) {
     return [priceBlock(p), link('查全部專案的開價', function () { var k = ['projects', undefined, undefined].join('|'); (SEEN[k] = SEEN[k] || { open: null, shown: {} }).top = 'price'; go({ name: 'projects' }); })];
   });
 }
+
+/* ---------- 專案位置 ---------- */
+var PLACE_COLS = ['id', 'project', 'area', 'lat', 'lng', 'state', 'at', 'by', 'lat0', 'lng0', 'spots', 'note'];
+function readPlace(row) { var x = {}; PLACE_COLS.forEach(function (c, i) { x[c] = row[i]; }); return x; }
+function putPlace(v) { var x = readPlace(v.row); DB.places[DB.places.findIndex(function (y) { return y.id === x.id; })] = x; }
+function mapLinks(lat, lng) {
+  var at = encodeURIComponent(lat + ',' + lng);
+  function a(text, url) { return el('a', { class: 'link', href: url + at, target: '_blank', rel: 'noopener noreferrer', text: text }); }
+  return [a('看地圖', 'https://www.google.com/maps/search/?api=1&query='), a('導航', 'https://www.google.com/maps/dir/?api=1&destination=')];
+}
+function placeSpots(x) {
+  return x.spots.split(';').map(function (s) { var m = /^(\d+):([\d.]+),([\d.]+)$/.exec(s), a = m && DB.asset[m[1]]; return a ? { asset: a, lat: m[2], lng: m[3] } : null; }).filter(Boolean);
+}
+function placeState(x) { return x.state === '系統定位' ? '待確認' : x.state; }
+/* 修正位置：貼連結或座標。差太遠先停下來問，改了輸入就要重新問。 */
+function placeForm(x, close) {
+  var box = el('input', { type: 'text', maxlength: 3000, autocomplete: 'off', placeholder: '貼 Google 地圖連結或座標' }), warn = el('div', {}), sure = false, busyNow = false;
+  var save = el('button', { type: 'button', class: 'go', text: '存這個位置' });
+  function calm() { sure = false; save.textContent = '存這個位置'; warn.textContent = ''; }
+  box.addEventListener('input', calm);
+  save.addEventListener('click', async function () {
+    if (busyNow) return;
+    if (!box.value.trim()) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: '請先貼上連結或座標。' })); return; }
+    busyNow = box.disabled = true;
+    await sendJob(save, warn, async function () {
+      var v = await server('movePlace', x.id, x.at, box.value, sure);
+      if (v.ask) { sure = true; save.textContent = '沒錯，照樣存'; throw new Error('這個點離現在的位置 ' + (v.ask >= 1000 ? (v.ask / 1000).toFixed(1) + ' 公里' : v.ask + ' 公尺') + '，確定沒貼錯嗎？'); }
+      return v;
+    }, putPlace, '位置改好了');
+    busyNow = box.disabled = false;
+  });
+  return el('div', { class: 'newprice' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '正確的位置', box)), warn, el('div', { class: 'actions' }, save, link('取消', close)));
+}
+function placeBody(x) {
+  var warn = el('div', {}), form = el('div', {}), spots = placeSpots(x), moved = x.lat !== x.lat0 || x.lng !== x.lng0;
+  var out = [fact('狀態', placeState(x) + '，' + x.at.slice(0, 16).replace(/-/g, '/') + (x.by ? '，' + x.by : '')), x.note ? fact('備註', x.note) : '',
+    el('div', { class: 'actions' }, mapLinks(x.lat, x.lng))];
+  if (DB.can.edit) {
+    out.push(el('div', { class: 'actions' },
+      x.state === '系統定位' ? link('位置正確', function () { sendJob(this, warn, function () { return server('confirmPlace', x.id, x.at); }, putPlace, '記好了，位置正確'); }) : '',
+      link('修正位置', function () { var on = !form.firstChild; form.textContent = ''; if (on) { form.append(placeForm(x, function () { form.textContent = ''; })); form.querySelector('input').focus(); } }),
+      moved ? link('改回系統定位', function () { sendJob(this, warn, function () { return server('resetPlace', x.id, x.at); }, putPlace, '改回系統定位了'); }) : ''), form, warn);
+  }
+  if (spots.length) out.push(fold('各筆的位置', spots.length + ' 筆', function () {
+    return [paged(spots, 'spot' + x.id, function (s) { return el('div', { class: 'inside' }, el('span', { text: s.asset.title }), el('span', { class: 'actions' }, mapLinks(s.lat, s.lng))); }),
+      el('p', { class: 'small', text: '每筆是地號裡的一個點，不是界線。' })];
+  }, { free: true }));
+  return out;
+}
+function projectPlace(p) {
+  if (DB.placeError) return fold('位置', '讀不出來', function () { return el('p', { class: 'warn', text: '位置讀不出來：' + DB.placeError }); });
+  var all = DB.places.filter(function (x) { return Number(x.project) === p.id; }), wait = all.filter(function (x) { return x.state === '系統定位'; }).length;
+  if (!all.length) return '';
+  return fold('位置', (all.length > 1 ? all.length + ' 處，' : '') + (wait ? (all.length > 1 ? wait + ' 處' : '') + '待確認' : '已確認'), function () {
+    if (all.length === 1) return placeBody(all[0]);
+    return paged(all, 'place', function (x) { var s = placeSpots(x)[0]; return fold(x.area + (s ? ' ' + s.asset.title : ''), placeState(x), function () { return placeBody(x); }, { free: true, one: true }); });
+  });
+}
 /* ---------- 權限（只有主人看得到，後端也會擋） ---------- */
 var CAN = [['edit', '修改資料', '改專案狀態。上傳謄本要連「一類謄本」一起開，更新 Access 要連「資產負債」一起開'], ['first', '一類謄本', '關掉就看不到第一類，只剩第二類'], ['fin', '資產負債', '借款、抵押設定、買進合約、費用、現金流'], ['todo', '待辦與人脈', '看和修改'],
   ['build', '建案', '查核、缺失、請款、照片，看和修改'], ['note', '筆記與說明', 'Notion 說明、工作日誌、個人筆記。個人筆記放在「待辦」裡，要連待辦一起開才看得到'], ['price', '開價紀錄', '看、新增、作廢'], ['share', '對外分享', '產生和停用給仲介、銀行的網址，看登入紀錄']];
@@ -1634,7 +1694,7 @@ function projectMap(p) {
   function draw(d) {
     body.textContent = '';
     if (d.warn) body.append(el('p', { class: 'warn', text: d.warn }));
-    var cad = d.cads.length ? fold('CAD 檔', d.cads.length + ' 個', function () { return [el('p', { class: 'small', text: '網頁不能預覽 CAD，請到雲端資料夾下載。' }), el('div', {}, d.cads.map(function (n) { return el('p', { text: n }); }))]; }, { free: true }) : '';
+    var cad = d.cads.length ? fold('CAD 檔', d.cads.length + ' 個', function () { return [el('p', { class: 'small', text: '網頁不能預覽 CAD' + (DB.can.owner ? '，請用下面「謄本和檔案」裡的雲端資料夾連結下載。' : '。') }), el('div', {}, d.cads.map(function (n) { return el('p', { text: n }); }))]; }, { free: true }) : '';
     if (!d.maps.length) { body.append(el('p', { text: d.cads.length ? '只有 CAD 檔，網頁不能預覽。' : '雲端還沒有地籍圖。' }), cad); return; }
     var first = el('div', {}), off = offMap(p, d.maps);
     body.append(first);
