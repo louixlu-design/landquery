@@ -67,6 +67,9 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
 .rows > .fold > summary { min-height: 52px; padding: 8px 4px; } .rows > .fold > summary b { font-size: 16px; } .rows > .fold > summary .hint { flex: none; }
 .rows > .fold > .in { padding: 12px 14px 16px; margin-bottom: 10px; border: 0; border-radius: 8px; background: #F4F6F4; }
 .late { color: #8A1F11; } .under { margin-right: 14px; } .facts { margin: 0 0 4px; } .facts .link { min-height: 0; }
+/* 建案 */
+.fact { margin: 0 0 8px; overflow-wrap: anywhere; } .fact > span:first-child { margin-right: 10px; font-size: 14px; color: #53605A; } .what { margin-right: 14px; } .go:disabled { opacity: .45; cursor: default; }
+.rows .rows > .fold > .in { background: #fff; }
 .story { white-space: pre-wrap; overflow-wrap: anywhere; } .in > .actions { margin: 14px 0; }
 .picks { display: flex; gap: 8px; margin: 18px 0 14px; }
 .picks button { min-height: 48px; padding: 4px 18px; border: 0; border-radius: 6px; background: #E4E7E5; color: #424B46; font-size: 16px; white-space: nowrap; cursor: pointer; } .picks .count { font-variant-numeric: tabular-nums; }
@@ -92,6 +95,7 @@ tr.strong > * { font-weight: 700; background: #F8FAF8; }
   .right { margin-left: 0; width: 100%; justify-content: space-between; }
   .under { display: block; margin: 0; } .cards { display: block; } .wide { display: none; } .stats { gap: 12px 28px; } .stats strong { font-size: 20px; }
   .picks { gap: 5px; } .picks button { flex: 1 1 auto; min-width: 0; padding: 5px 3px; font-size: 14px; } .picks button span { display: block; }
+  .what { display: block; margin: 0; } .tabs button .count { display: inline; }
   th, td { padding: 9px 10px; } .job { padding: 16px; }
 }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
