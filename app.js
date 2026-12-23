@@ -253,6 +253,7 @@ function build(data) {
   });
   db.assets.sort(byPlace);
   db.owner1 = !!data.todos; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
+  db.notes = readNotes(data.notes, data.logs); db.noteError = [data.notes, data.logs].map(function (x) { return x && x.error || ''; }).filter(Boolean).join(' ');
   db.building = data.building ? readBuilding(data.building) : null;
   return db;
 }
@@ -443,7 +444,7 @@ function showProject(id) {
         return [link(a.title, function () { go({ name: 'asset', id: a.id }); }), m2(a.area), m2(mine(a)), ping(mine(a)), a.kind === '車輛' ? '' : docTag(a.date)];
       }) : el('p', { text: '這個專案在 Access 沒有持有明細。' });
     }),
-    projectTodos(p),
+    projectTodos(p), projectNotes(p),
     projectMoney(p),
     fold('謄本和檔案', files.length + ' 份' + (p.missing.length ? '，缺 ' + p.missing.length + ' 筆' : ''), function () {
       return [p.missing.length ? el('p', { text: '缺謄本的地號：' + p.missing.map(function (a) { return a.title; }).join('、') }) : '',
@@ -950,6 +951,74 @@ function projectRow(g) {
   return el('button', { type: 'button', class: 'prow', on: { click: function () { go({ name: 'todos', id: g.key }); } } }, el('b', { text: g.title }),
     el('span', { class: 'hint' }, g.late ? el('span', { class: 'late', text: '過期 ' + g.late }) : '', el('span', { text: '未完成 ' + g.open })));
 }
+/* ---------- 從 Notion 搬來的說明和工作日誌：只給看 ---------- */
+var NOTE_COLS = ['id', 'from', 'on', 'to', 'pid', 'group', 'title', 'date', 'text', 'urls', 'pics', 'stamp', 'notion'];
+var LOG_COLS = ['id', 'date', 'text', 'kind', 'pid', 'group', 'todo', 'money', 'cost', 'firm', 'booked', 'stamp', 'notion'];
+var NOTE_NAMES = { '專案': '專案頁', '施工進度': '進度' };
+function readNotes(notes, logs) {
+  function read(cols, part) { return (part ? part.rows : []).map(function (row) { var n = {}; cols.forEach(function (c, i) { n[c] = String(row[i]); }); n.pids = n.pid.split('、').filter(Boolean); return n; }); }
+  return read(NOTE_COLS, notes).concat(read(LOG_COLS, logs).map(function (n) {
+    n.from = '工作日誌'; n.on = '專案'; n.title = n.text.length > 32 ? n.text.slice(0, 32) + '…' : n.text; n.urls = n.pics = '';
+    return n;
+  }));
+}
+/* 先照「專案／分類」的名稱找，停車場和建案才不會混在一起；一筆都沒有才看專案編號。 */
+function groupNotes(g) {
+  var all = DB.notes.filter(function (n) { return n.on === '專案'; }), same = all.filter(function (n) { return g.group && n.group === g.group; });
+  return same.length ? same : all.filter(function (n) { return n.pids.some(function (id) { return g.pids.indexOf(Number(id)) >= 0; }); });
+}
+/* 「筆記」：本來就沒有專案的，加上在專案頁和待辦的專案裡都點不到的，才不會有哪一筆找不到。 */
+function looseNotes(live) {
+  var shown = {};
+  live.forEach(function (g) { groupNotes(g).forEach(function (n) { shown[n.id] = true; }); });
+  return DB.notes.filter(function (n) { return n.on === '筆記' || n.on === '專案' && !shown[n.id] && !n.pids.some(function (id) { return DB.project[Number(id)]; }); }).sort(function (a, b) { return (b.on === '筆記') - (a.on === '筆記'); });
+}
+function noteRow(n, opt) {
+  return fold(n.title || '沒有標題', n.date ? el('span', { text: shortDate(n.date) }) : '', function () { return noteBody(n, opt); }, { free: true, one: true });
+}
+function noteBody(n, opt) {
+  var urls = n.urls.split(/\s+/).filter(function (u) { return /^https?:\/\//.test(u); }), ids = photoIds(n.urls + ' ' + n.pics), dirs = urls.map(function (u) { return (/\/folders\/([\w-]{20,})/.exec(u) || [])[1]; }).filter(Boolean);
+  var rest = urls.filter(function (u) { return !photoIds(u).length && n.text.indexOf(u) < 0; }), more = el('div', {});
+  if (dirs.length && opt.pid) folderPics(dirs, opt.pid, more, n.id);
+  return [opt.group && n.group && n.group !== n.title ? el('p', { class: 'small', text: n.group }) : '', n.text ? words(n.text) : el('p', { class: 'small', text: '沒有內容。' }),
+    n.kind ? fact('類別', n.kind) : '', n.money ? fact('金額', [fmt(n.money, 0) + ' 元', n.cost, n.firm, n.booked === '是' ? '已入帳' : '還沒入帳'].filter(Boolean).join('，')) : '',
+    rest.length ? el('div', {}, rest.map(function (u) { return el('p', {}, words(u)); })) : '',
+    ids.length ? gallery(ids, 'n' + n.id) : '', more,
+    n.notion ? el('p', { class: 'small' }, el('a', { href: n.notion, target: '_blank', rel: 'noopener noreferrer', text: '在 Notion 看原本這筆' })) : ''];
+}
+/* 連結是雲端資料夾時，把裡面的照片列出來。 */
+function folderPics(dirs, pid, box, id) {
+  function draw() {
+    var ids = ALL_PHOTOS[pid].filter(function (p) { return dirs.indexOf(p[3]) >= 0; }).map(function (p) { return p[0]; });
+    box.textContent = ''; box.append(ids.length ? gallery(ids, 'n' + id) : el('p', { class: 'small', text: '資料夾裡沒有照片。' }));
+  }
+  if (ALL_PHOTOS[pid]) { draw(); return; }
+  box.append(el('p', { class: 'small', role: 'status', text: '正在找資料夾裡的照片…' }));
+  server('listPhotos', pid).then(function (list) { ALL_PHOTOS[pid] = list; draw(); }, function (e) { box.textContent = ''; box.append(el('p', { class: 'warn', role: 'alert', text: '沒讀到：' + reason(e) })); });
+}
+/* 上排選來源，下面列表，新的在前。 */
+function noteBlock(items, key, opt) {
+  var box = el('div', {}), mem = seen(), froms = items.map(function (n) { return n.from; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+  function count(f) { return items.filter(function (n) { return n.from === f; }).length; }
+  function paint() {
+    var now = froms.indexOf(mem[key]) >= 0 ? mem[key] : froms[0], some = items.filter(function (n) { return n.from === now; }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    box.textContent = '';
+    if (froms.length > 1) box.append(pickBar('tabs', '哪一種', froms.map(function (f) { return [f, NOTE_NAMES[f] || f, count(f)]; }), now, function (f) { mem[key] = f; delete mem.shown[key + 'list']; paint(); }));
+    box.append(some.length ? paged(some, key + 'list', function (n) { return noteRow(n, opt || {}); }) : el('p', { text: '還沒有。' }));
+  }
+  if (DB.noteError) box.append(el('p', { class: 'warn', text: 'Notion 說明讀不出來：' + DB.noteError }));
+  if (!DB.noteError || items.length) paint();
+  return box;
+}
+function noteFold(items, key, opt) {
+  if (!items.length && !DB.noteError) return '';
+  return fold('Notion 說明', DB.noteError ? '讀不出來' : items.length + ' 筆', function () { return noteBlock(items, key, opt); }, opt);
+}
+function projectNotes(p) {
+  if (!DB.owner1) return '';
+  var mine = DB.notes.filter(function (n) { return n.on === '專案' && n.pids.indexOf(String(p.id)) >= 0; });
+  return noteFold(mine, 'notes', { group: mine.some(function (n) { return n.group !== mine[0].group; }) });
+}
 function openAndDone(mine, key) {
   var open = mine.filter(function (t) { return t.open; }), done = mine.filter(function (t) { return !t.open; }).sort(byDone), top = open.filter(function (t) { return !t.up || open.indexOf(t.up) < 0; }).sort(byDate);
   return [top.length ? todoList(key, top, { nest: true, project: true }) : el('p', { text: '沒有未完成的待辦。' }),
@@ -974,8 +1043,8 @@ function showTodos() {
       body.append(el('p', { role: 'status', text: hit.length ? '找到 ' + hit.length + ' 筆' : '找不到，換個字試試。' }), hit.length ? el('div', { class: 'job', style: 'margin:0' }, todoList('hit', hit)) : '');
       return;
     }
-    var g = todoGroups(), now = inside ? 'projects' : home.tab || 'projects', people = contactGroup(), live = groups.filter(function (x) { return x.open; });
-    var tabs = [['projects', '專案', live.length, '沒有未完成的待辦。'], ['now', '該處理', g.now.length, '今天沒有要處理的。'], ['next', '之後', g.next.length, '沒有排在之後的。'], ['none', '沒排日期', g.none.length, '都排好日期了。'], ['done', '已完成', g.done.length, '還沒有。'], ['people', '人脈', people.due, '還沒有人脈。']];
+    var g = todoGroups(), now = inside ? 'projects' : home.tab || 'projects', people = contactGroup(), live = groups.filter(function (x) { return x.open; }), notes = looseNotes(live);
+    var tabs = [['projects', '專案', live.length, '沒有未完成的待辦。'], ['now', '該處理', g.now.length, '今天沒有要處理的。'], ['next', '之後', g.next.length, '沒有排在之後的。'], ['none', '沒排日期', g.none.length, '都排好日期了。'], ['done', '已完成', g.done.length, '還沒有。'], ['people', '人脈', people.due, '還沒有人脈。'], ['notes', '筆記', notes.length, '還沒有筆記。']];
     body.append(el('div', { class: 'picks', role: 'group', 'aria-label': '要看哪一種' }, tabs.map(function (o) {
       return el('button', { type: 'button', 'aria-pressed': String(o[0] === now), on: { click: function () { home.tab = o[0]; home.shown = {}; if (inside) go({ name: 'todos' }); else paint(); } } }, el('span', { text: o[1] }), ' ', el('span', { class: 'count', text: String(o[2]) }));
     })));
@@ -984,8 +1053,9 @@ function showTodos() {
       var p = inside.pids.length === 1 && DB.project[inside.pids[0]];
       box.append(el('div', { class: 'inside' }, link('回專案列表', function () { home.tab = 'projects'; go({ name: 'todos' }); }), p ? link('看地號和謄本', function () { go({ name: 'project', id: p.id }); }) : ''),
         el('h2', { text: inside.title }), el('p', { class: 'small', text: '未完成 ' + inside.open + ' 筆' + (inside.late ? '，過期 ' + inside.late + ' 筆' : '') }));
-      box.append.apply(box, openAndDone(inside.items, 'in'));
+      box.append.apply(box, openAndDone(inside.items, 'in').concat(noteFold(groupNotes(inside), 'innote', { free: true })));
     } else if (now === 'projects') box.append(live.length ? paged(live, now, projectRow) : el('p', { text: none }));
+    else if (now === 'notes') box.append(notes.length || DB.noteError ? noteBlock(notes, 'loosenote', { group: true }) : el('p', { text: none }));
     else if (now !== 'people') box.append(g[now].length ? todoList(now, g[now]) : el('p', { text: none }));
     else if (DB.contactError) box.append(el('p', { class: 'warn', text: '人脈讀不出來：' + DB.contactError }));
     else box.append(el('p', { class: 'small', text: people.due + ' 人該聯絡，共 ' + people.all.length + ' 人' }), people.all.length ? paged(people.all, 'people', contactRow) : el('p', { text: none }));
@@ -1028,7 +1098,8 @@ function contactRow(c) {
       c.phone ? el('p', {}, '電話：', /^[+\d][\d+#,]{6,20}$/.test(dial) ? el('a', { href: 'tel:' + dial.replace('#', ','), text: c.phone }) : c.phone) : '',
       c.need ? el('p', { text: '需求：' + c.need }) : '', c.target ? el('p', { text: '目標物件：' + c.target }) : '', c.now ? el('p', { text: '最新狀況：' + c.now }) : '',
       el('p', { class: 'small', text: '上次聯絡 ' + (c.last ? shortDate(c.last) : '沒有記錄') + (c.often ? '，' + c.often : '') }), form, warn, el('div', { class: 'actions' }, btn),
-      c.story || c.notion ? fold('備註', '', function () { return [c.story ? words(c.story) : '', c.notion ? el('p', {}, el('a', { href: c.notion, target: '_blank', rel: 'noopener noreferrer', text: '在 Notion 看原本這筆' })) : '']; }, { free: true }) : ''];
+      c.story || c.notion ? fold('備註', '', function () { return [c.story ? words(c.story) : '', c.notion ? el('p', {}, el('a', { href: c.notion, target: '_blank', rel: 'noopener noreferrer', text: '在 Notion 看原本這筆' })) : '']; }, { free: true }) : '',
+      noteFold(DB.notes.filter(function (n) { return n.on === '人脈' && n.to === c.id; }), 'person' + c.id, { free: true })];
   }, { free: true, one: true });
 }
 function contactForm(c, warn, close) {
@@ -1261,7 +1332,7 @@ function showBuilding() {
   var B = DB.building, ids = B.checks.map(function (c) { return c.pid; }).filter(function (v, i, a) { return a.indexOf(v) === i; }), pid = ids.indexOf(view.id) >= 0 ? view.id : ids[0], mem = seen();
   var p = DB.project[Number(pid)], name = p ? p.title.replace(/^\d+ /, '') : '建案', body = el('div', {}), top = el('div', {});
   if (B.error || !pid) { main.append(el('h1', { text: '建案' }), el('p', { class: 'warn', text: B.error ? '建案讀不出來：' + B.error : '還沒有建案資料。' })); return; }
-  var checks = B.checks.filter(function (c) { return c.pid === pid; }), faults = B.faults.filter(function (f) { return f.pid === pid; }), pays = B.pays.filter(function (x) { return x.pid === pid && x.state === '未到'; }), docs = B.docs[pid] || [];
+  var checks = B.checks.filter(function (c) { return c.pid === pid; }), faults = B.faults.filter(function (f) { return f.pid === pid; }), pays = B.pays.filter(function (x) { return x.pid === pid && x.state === '未到'; }), docs = B.docs[pid] || [], notes = DB.notes.filter(function (n) { return n.on === '建案' && n.pids.indexOf(pid) >= 0; });
   var stages = checks.map(function (c) { return c.stage; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
   var add = el('button', { type: 'button', class: 'go', text: '新增項目', 'aria-expanded': 'false' });
   add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on) { top.append(newCheck(pid, stages, mem.stage || stages[0], function () { add.click(); })); top.querySelector('input').focus(); } });
@@ -1270,7 +1341,7 @@ function showBuilding() {
   function paint() {
     var tab = mem.tab || 'check', bad = badFaults(faults), box = el('div', { class: 'job', style: 'margin:0' });
     body.textContent = '';
-    body.append(pickBar('picks', '要看哪一種', [['check', '查核', checks.length], ['fault', '缺失', bad.length], ['pay', '請款', pays.length], ['doc', '合約文件'], ['loose', '未分類照片']], tab, function (t) { mem.tab = t; mem.shown = {}; paint(); }));
+    body.append(pickBar('picks', '要看哪一種', [['check', '查核', checks.length], ['fault', '缺失', bad.length], ['pay', '請款', pays.length], ['doc', '合約文件'], ['loose', '未分類照片'], ['note', 'Notion 說明', notes.length]], tab, function (t) { mem.tab = t; mem.shown = {}; paint(); }));
     if (tab === 'check') {
       var stage = mem.stage || stages[0], some = checks.filter(function (c) { return c.stage === stage; }).sort(function (a, b) { return CHECK_ORDER[a.state] - CHECK_ORDER[b.state]; });
       body.append(pickBar('tabs', '哪個階段', stages.map(function (s) { return [s, s, checks.filter(function (c) { return c.stage === s; }).length]; }), stage, function (s) { mem.stage = s; mem.shown = {}; paint(); }));
@@ -1282,6 +1353,7 @@ function showBuilding() {
     } else if (tab === 'pay') {
       box.append(el('p', { class: 'small', text: '付款前先看這一期還有哪幾項沒確認。這裡只提醒，不會擋付款。' }), pays.length ? paged(pays, 'pay', function (x) { return payRow(x, checks); }) : el('p', { text: '沒有還沒付的期別。' }));
     } else if (tab === 'doc') box.append(docs.length ? el('div', {}, docs.map(function (d) { return el('p', {}, el('a', { href: d[1], target: '_blank', rel: 'noopener noreferrer', text: d[0] })); })) : el('p', { text: '還沒有文件。' }));
+    else if (tab === 'note') box.append(noteBlock(notes, 'note', { pid: pid }));
     body.append(box);
     if (tab === 'loose') showLoose(pid, box);
   }
