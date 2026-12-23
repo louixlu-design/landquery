@@ -821,7 +821,7 @@ function toast(text, undo) {
   document.body.append(toastBox);
   var mine = toastBox; toastTimer = setTimeout(function () { mine.remove(); }, 15000);
 }
-/* 送出一次修改。成功後換掉那一筆、重畫，開著的那一塊和捲動位置都留著。 */
+/* 送出一次修改。成功後換掉那一筆、重畫，選的分類、頁數和捲動位置都留著。 */
 async function sendTodo(button, warn, job, text, undo, contact) {
   if (busy) return;
   busy = true; if (button) button.disabled = true;
@@ -863,7 +863,7 @@ function todoBody(t, kids, opt) {
     t.up && !opt.child ? el('p', { class: 'small', text: '屬於：' + t.up.title }) : '',
     t.wait.length ? el('p', { class: 'small', text: '要先等：' + t.wait.map(function (x) { return x.title; }).join('、') }) : '',
     t.now ? el('p', { text: t.now }) : '',
-    kids.length ? el('div', { class: 'rows' }, kids.map(function (k) { return todoRow(k, { project: opt.project, child: true }); })) : ''];
+    kids.length ? todoList('kids' + t.id, kids, { project: opt.project, child: true }) : ''];
   if (t.open) {
     var done = el('button', { type: 'button', class: 'go', text: '完成' }), edit = el('button', { type: 'button', class: 'go line', text: '更新', 'aria-expanded': 'false' });
     done.addEventListener('click', function () { finish(t, done, warn); });
@@ -906,7 +906,21 @@ function nextDate(start) {
   paint();
   return { node: row, value: function () { return value; } };
 }
-function todoList(key, items, opt) { return pages(items.length, 5, key, function (n) { return el('div', { class: 'rows' }, items.slice(0, n).map(function (t) { return todoRow(t, opt); })); }); }
+/* 一次最多 6 筆，用上一頁、下一頁換，不往下接長。 */
+var PAGE = 6;
+function paged(items, key, row) {
+  var mem = seen().shown, box = el('div', {}), last = Math.max(1, Math.ceil(items.length / PAGE));
+  function show(n) {
+    n = mem[key] = Math.min(Math.max(n, 1), last); box.textContent = '';
+    box.append(el('div', { class: 'rows' }, items.slice((n - 1) * PAGE, n * PAGE).map(row)));
+    if (last < 2) return;
+    var prev = el('button', { type: 'button', class: 'go line', text: '上一頁', disabled: n === 1, on: { click: function () { show(n - 1); } } }), next = el('button', { type: 'button', class: 'go line', text: '下一頁', disabled: n === last, on: { click: function () { show(n + 1); } } });
+    box.append(el('div', { class: 'pager' }, prev, el('span', { role: 'status', text: '第 ' + n + ' 頁，共 ' + last + ' 頁' }), next));
+  }
+  show(mem[key] || 1);
+  return box;
+}
+function todoList(key, items, opt) { return paged(items, key, function (t) { return todoRow(t, opt); }); }
 function todoGroups() {
   var g = { now: [], next: [], none: [], done: [] };
   DB.todos.forEach(function (t) { g[!t.open ? 'done' : !t.date ? 'none' : daysTo(t.date) <= 0 ? 'now' : 'next'].push(t); });
@@ -931,9 +945,16 @@ function showTodos() {
       body.append(el('p', { role: 'status', text: hit.length ? '找到 ' + hit.length + ' 筆' : '找不到，換個字試試。' }), hit.length ? el('div', { class: 'job', style: 'margin:0' }, todoList('hit', hit)) : '');
       return;
     }
-    var g = todoGroups();
-    function part(title, key, none) { return fold(title, g[key].length + ' 筆', function () { return g[key].length ? todoList(key, g[key]) : el('p', { text: none }); }, { open: key === 'now' }); }
-    body.append(part('該處理', 'now', '今天沒有要處理的。'), part('之後', 'next', '沒有排在之後的。'), part('沒排日期', 'none', '都排好日期了。'), part('已完成', 'done', '還沒有。'), DB.contactError ? el('p', { class: 'warn', text: '人脈讀不出來：' + DB.contactError }) : contactPart());
+    var g = todoGroups(), mem = seen(), now = mem.tab || 'now', people = contactGroup();
+    var tabs = [['now', '該處理', g.now.length, '今天沒有要處理的。'], ['next', '之後', g.next.length, '沒有排在之後的。'], ['none', '沒排日期', g.none.length, '都排好日期了。'], ['done', '已完成', g.done.length, '還沒有。'], ['people', '人脈', people.due, '還沒有人脈。']];
+    body.append(el('div', { class: 'picks', role: 'group', 'aria-label': '要看哪一種' }, tabs.map(function (o) {
+      return el('button', { type: 'button', 'aria-pressed': String(o[0] === now), on: { click: function () { mem.tab = o[0]; mem.shown = {}; paint(); } } }, el('span', { text: o[1] }), ' ', el('span', { class: 'count', text: String(o[2]) }));
+    })));
+    var box = el('div', { class: 'job', style: 'margin:0' }), none = tabs.filter(function (o) { return o[0] === now; })[0][3];
+    if (now !== 'people') box.append(g[now].length ? todoList(now, g[now]) : el('p', { text: none }));
+    else if (DB.contactError) box.append(el('p', { class: 'warn', text: '人脈讀不出來：' + DB.contactError }));
+    else box.append(el('p', { class: 'small', text: people.due + ' 人該聯絡，共 ' + people.all.length + ' 人' }), people.all.length ? paged(people.all, 'people', contactRow) : el('p', { text: none }));
+    body.append(box);
   }
   paint();
 }
@@ -959,12 +980,10 @@ function projectTodos(p) {
 /* ---------- 人脈 ---------- */
 var CONTACT_COLS = ['id', 'name', 'role', 'org', 'phone', 'area', 'projects', 'group', 'target', 'need', 'now', 'last', 'next', 'often', 'gap', 'story', 'notion'];
 function readContact(row) { var c = {}; CONTACT_COLS.forEach(function (k, i) { c[k] = row[i]; }); return c; }
-function contactPart() {
-  var sorted = DB.contacts.slice().sort(function (a, b) { return (a.next || '9999') < (b.next || '9999') ? -1 : 1; }), due = sorted.filter(function (c) { return c.next && daysTo(c.next) <= 0; });
-  function rows(key, some) { return pages(some.length, 5, key, function (n) { return el('div', { class: 'rows' }, some.slice(0, n).map(contactRow)); }); }
-  return fold('人脈', due.length ? due.length + ' 人該聯絡' : '沒有該聯絡的', function () {
-    return [due.length ? rows('due', due) : el('p', { text: '現在沒有該聯絡的人。' }), fold('全部', DB.contacts.length + ' 人', function () { return rows('contacts', sorted); }, { free: true })];
-  });
+/* 該聯絡的排最前面，沒排日期的在最後。 */
+function contactGroup() {
+  var all = DB.contacts.slice().sort(function (a, b) { return (a.next || '9999') < (b.next || '9999') ? -1 : (a.next || '9999') > (b.next || '9999') ? 1 : 0; });
+  return { all: all, due: all.filter(function (c) { return c.next && daysTo(c.next) <= 0; }).length };
 }
 function contactRow(c) {
   var n = c.next ? daysTo(c.next) : null;
