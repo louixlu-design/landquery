@@ -249,7 +249,6 @@ function build(data) {
     p.assets.sort(byPlace);
     p.lands = p.assets.filter(function (a) { return a.land; });
     p.missing = p.lands.filter(function (a) { return !a.date; });
-    p.oldest = p.lands.map(function (a) { return a.date; }).filter(Boolean).sort()[0] || '';
   });
   db.assets.sort(byPlace);
   db.owner1 = !!data.todos; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
@@ -399,35 +398,81 @@ function showAsset(id) {
 function ownerName(h) { return DB.owner[h.owner] ? DB.owner[h.owner].name : '不明'; }
 
 /* ---------- 專案 ---------- */
-function projectState(p) {
-  if (!p.lands.length) return ['', ''];
-  if (p.missing.length === p.lands.length) return ['gray', '沒有謄本'];
-  if (p.missing.length) return ['purple', '缺 ' + p.missing.length + ' 筆'];
-  return AGE[age(p.oldest)];
+/* 路：現況記成「通行用」，或分區、地類本來就是道路、交通用地。 */
+function isRoad(a) { return a.status === '通行用' || a.zone === '道路用地' || a.use === '交通用地'; }
+/* 只剩道路：每一筆土地都是路，也沒有房屋。有一筆不是就不算。 */
+function onlyRoad(p) { return p.lands.length > 0 && p.lands.length === p.assets.length && p.lands.every(isRoad); }
+function byId(a, b) { return a.id - b.id; }
+var ROAD = '只剩道路';
+function projectGroups() {
+  var by = {}, first = ['進行中', '持有中'];
+  DB.projects.forEach(function (p) { var k = onlyRoad(p) ? ROAD : p.state || '沒填狀態'; (by[k] = by[k] || []).push(p); });
+  function rank(k) { return k === ROAD ? 9 : k === '沒填狀態' ? 8 : first.indexOf(k) >= 0 ? first.indexOf(k) : 5; }
+  return Object.keys(by).sort(function (a, b) { return rank(a) - rank(b); }).map(function (k) { return { key: k, items: by[k].sort(byId) }; });
 }
 function showProjects() {
+  var mem = seen(), body = el('div', {});
+  main.append(el('h1', { text: '專案' }), body);
+  function paint() {
+    var tab = mem.top || 'list';
+    body.textContent = '';
+    body.append(pickBar('picks', '要看哪一種', [['list', '專案清單'], ['docs', '謄本狀態']], tab, function (t) { mem.top = t; mem.shown = {}; paint(); }));
+    (tab === 'docs' ? docStates : projectList)(body, mem);
+  }
+  paint();
+}
+function projectList(body, mem) {
   var out = el('div', {}), box = el('input', { type: 'search', autocomplete: 'off', placeholder: '例如：西湳北段，或專案編號 17' });
   box.value = query.p || '';
-  box.addEventListener('input', function () { query.p = this.value; seen().shown = {}; draw(); });
-  main.append(el('h1', { text: '專案和謄本狀態' }), el('div', { class: 'filters' }, el('label', {}, '找專案', box)), out);
-  function rows(key, some, state) {
-    return list(key, ['專案', '>地號數', '>有謄本', '最舊一份'].concat(state ? ['狀態'] : [], DB.edit ? ['雲端資料夾'] : []), some, function (p) {
-      var s = projectState(p), have = p.lands.length - p.missing.length;
-      return [link(p.title, function () { go({ name: 'project', id: p.id }); }), String(p.lands.length), String(have), p.missing.length && have ? '不齊' : roc(p.oldest)]
-        .concat(state ? [s[1] ? el('span', { class: 'tag ' + s[0], text: s[1] }) : '沒有土地'] : [], DB.edit ? [p.folder ? el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '開啟' }) : ''] : []);
-    });
+  box.addEventListener('input', function () { query.p = this.value; mem.shown = {}; draw(); });
+  body.append(el('div', { class: 'filters' }, el('label', {}, '找專案', box)), out);
+  function row(p) {
+    return el('button', { type: 'button', class: 'prow', on: { click: function () { go({ name: 'project', id: p.id }); } } }, el('b', { text: p.title }),
+      el('span', { class: 'hint' }, p.strategy ? el('span', { text: p.strategy }) : '', el('span', { text: p.lands.length ? '土地 ' + p.lands.length + ' 筆' : '沒有土地' })));
   }
   function draw() {
-    var word = norm(query.p || '').trim();
+    var word = norm(query.p || '').trim(), card = el('div', { class: 'job', style: 'margin:0' });
     out.textContent = '';
     if (word) {
-      var hit = DB.projects.filter(function (p) { return /^\d+$/.test(word) && String(p.id) === String(Number(word)) || norm(p.title + ' ' + p.name).indexOf(word) >= 0; });
-      out.append(hit.length ? rows('find', hit, true) : el('p', { text: '找不到這個專案。' })); return;
+      var hit = DB.projects.filter(function (p) { return /^\d+$/.test(word) && String(p.id) === String(Number(word)) || norm(p.title + ' ' + p.name).indexOf(word) >= 0; }).sort(byId);
+      card.append(hit.length ? paged(hit, 'find', row) : el('p', { text: '找不到這個專案。' })); out.append(card); return;
     }
-    [['purple', '只有部分地號有謄本'], ['gray', '沒有謄本'], ['red', '到齊，超過 3 年'], ['blue', '到齊，1 到 3 年'], ['green', '到齊，1 年內'], ['', '沒有土地']].forEach(function (g) {
-      var some = DB.projects.filter(function (p) { return projectState(p)[0] === g[0]; });
-      if (some.length) out.append(fold(g[1], el('span', { class: 'tag ' + (g[0] || 'gray'), text: some.length + ' 個' }), function () { return rows(g[1], some); }));
-    });
+    var groups = projectGroups(), now = groups.filter(function (g) { return g.key === mem.state; })[0] || groups[0];
+    if (!now) { out.append(el('p', { text: '還沒有專案。' })); return; }
+    if (now.key === ROAD) card.append(el('p', { class: 'small', text: '每一筆土地的現況都是「通行用」（或分區就是道路用地），而且沒有房屋。' }));
+    card.append(paged(now.items, 'list', row));
+    out.append(pickBar('tabs', '專案狀態', groups.map(function (g) { return [g.key, g.key, g.items.length]; }), now.key, function (k) { mem.state = k; mem.shown = {}; draw(); }), card);
+  }
+  draw();
+}
+/* ---------- 謄本狀態：照地號看缺哪些、哪些太舊，再照專案收在一起 ---------- */
+var DOC_STATES = [['none', '沒有謄本'], ['old', '超過 3 年'], ['changed', '內容有變'], ['no2', '缺第二類'], ['y3', '1 到 3 年'], ['y1', '1 年內']];
+function docStateOf(a) {
+  var two = a.targets.filter(function (t) { return t.file.cloud && t.file.group === 2; })[0], out = [age(a.date)];
+  if (a.date && !two) out.push('no2');
+  if (two && two.file.state.indexOf('內容已變動') >= 0) out.push('changed');
+  return out;
+}
+function docStates(body, mem) {
+  var by = {}, out = el('div', {});
+  DOC_STATES.forEach(function (k) { by[k[0]] = []; });
+  DB.assets.forEach(function (a) { if (a.land) docStateOf(a).forEach(function (k) { by[k].push(a); }); });
+  var tabs = DOC_STATES.filter(function (k) { return by[k[0]].length; });
+  body.append(el('p', { class: 'small', text: '數字是地號筆數。點專案看是哪幾筆，只剩道路的專案排在最後。' }), out);
+  function draw() {
+    if (!tabs.length) { out.append(el('p', { text: '還沒有土地。' })); return; }
+    var now = by[mem.doc] && by[mem.doc].length ? mem.doc : tabs[0][0], groups = DB.projects.map(function (p) { return { id: p.id, p: p, title: p.title, road: onlyRoad(p), lands: p.lands.filter(function (a) { return by[now].indexOf(a) >= 0; }) }; });
+    groups.push({ id: 1e9, title: '沒有歸專案', road: false, lands: by[now].filter(function (a) { return !a.projects.length; }) });
+    groups = groups.filter(function (g) { return g.lands.length; }).sort(function (a, b) { return a.road - b.road || byId(a, b); });
+    out.textContent = '';
+    out.append(pickBar('tabs', '謄本狀態', tabs.map(function (k) { return [k[0], k[1], by[k[0]].length]; }), now, function (k) { mem.doc = k; mem.shown = {}; draw(); }),
+      el('div', { class: 'job', style: 'margin:0' }, now === 'no2' ? el('p', { class: 'small', text: '線上只有第一類或第三類，沒有可以給仲介的第二類。' }) : '', paged(groups, 'docs', function (g) {
+        return fold(g.title, [g.road ? el('span', { text: ROAD }) : '', el('span', { text: g.lands.length + ' 筆' + (g.p && g.p.lands.length > g.lands.length ? '，共 ' + g.p.lands.length + ' 筆' : '') })], function () {
+          return [paged(g.lands, 'd' + g.id, function (a) {
+            return el('button', { type: 'button', class: 'prow', on: { click: function () { go({ name: 'asset', id: a.id }); } } }, el('b', { text: a.title }), el('span', { class: 'hint' }, docTag(a.date)));
+          }), g.p ? link('看這個專案', function () { go({ name: 'project', id: g.id }); }) : ''];
+        }, { free: true, one: true });
+      })));
   }
   draw();
 }
@@ -435,9 +480,9 @@ function showProject(id) {
   var p = DB.project[id];
   if (!p) { go({ name: 'projects' }); return; }
   function mine(a) { return a.holds.filter(function (h) { return h.project === p.id; }).reduce(function (s, h) { return s + Number(h.held || 0); }, 0); }
-  var land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), s = projectState(p), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
-  main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title }),
-    p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), el('div', {}, el('span', { text: '謄本狀態' }), el('span', { class: 'tag ' + s[0], text: s[1] }))) : '');
+  var land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; });
+  main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title }), onlyRoad(p) ? el('p', { class: 'small', text: ROAD }) : '',
+    p.lands.length ? el('div', { class: 'stats' }, stat('土地', p.lands.length + ' 筆'), stat('持有坪數', ping(land) + ' 坪'), p.strategy ? stat('定位', p.strategy) : '') : '');
   main.append(el('div', {},
     fold('地號和面積', p.assets.length + ' 筆', function () {
       return p.assets.length ? list('asset', ['標的', '>總面積 ㎡', '>本專案持有 ㎡', '>坪', '謄本日期'], p.assets, function (a) {
@@ -448,7 +493,8 @@ function showProject(id) {
     projectMoney(p),
     fold('謄本和檔案', files.length + ' 份' + (p.missing.length ? '，缺 ' + p.missing.length + ' 筆' : ''), function () {
       return [p.missing.length ? el('p', { text: '缺謄本的地號：' + p.missing.map(function (a) { return a.title; }).join('、') }) : '',
-        files.length ? list('file', ['檔名', '類型'], files, function (f) { return [fileLink(f), f.type]; }) : el('p', { text: '雲端沒有檔案。' })];
+        files.length ? list('file', ['檔名', '類型'], files, function (f) { return [fileLink(f), f.type]; }) : el('p', { text: '雲端沒有檔案。' }),
+        p.folder ? el('p', {}, el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '打開雲端資料夾' })) : ''];
     }),
     DB.edit ? fold('對外分享', '', function () { return shareBox(p); }) : ''));
 }
