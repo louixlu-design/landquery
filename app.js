@@ -8,7 +8,9 @@ var PING = 0.3025;
 
 /* GitHub 版：先用 Google 登入拿到身分憑證，每次呼叫後端都帶上。憑證只放在記憶體，關掉網頁就沒了。 */
 var HOST = (function () {
-  var CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false, cover = document.getElementById('cover');
+  var CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false, cover = document.getElementById('cover'), loading = null;
+  // LINE、FB 這類程式裡的瀏覽器，Google 不給登入
+  var inside = /\bLine\//i.test(navigator.userAgent) ? 'LINE' : /FBAN|FBAV|FB_IAB|Instagram|MicroMessenger/i.test(navigator.userAgent) ? '這個程式' : '';
 
   function read(jwt) {
     var b = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
@@ -36,7 +38,10 @@ var HOST = (function () {
         if (!front) document.body.append(box);
         function done(r) {
           token = r.credential; claims = read(token);
-          spot.remove(); box.remove(); cover = null; waiting = null; ok();
+          spot.remove(); cover = null; waiting = null;
+          // 第一次讀資料要等幾秒，封面留著講清楚，不要讓人以為當掉
+          if (front) { front.querySelector('.note').textContent = '登入成功，正在讀取資料。大約要 10 秒，請不要關掉。'; loading = front; } else box.remove();
+          ok();
         }
         HOST.done = done;
         if (!started) { started = true; id.initialize({ client_id: CFG.clientId, callback: function (r) { HOST.done(r); }, auto_select: true, cancel_on_tap_outside: false }); }
@@ -50,7 +55,14 @@ var HOST = (function () {
   /* 封面是公開的，只有公司名稱。按了「登入」才載入 Google 登入。 */
   function opened(note) {
     var btn = cover.querySelector('.enter'), msg = cover.querySelector('.note');
-    btn.hidden = false; msg.textContent = note || '';
+    msg.textContent = note || '';
+    if (inside) {
+      btn.hidden = true;
+      msg.textContent = inside + '裡面不能登入，請改用手機的 Safari 或 Chrome 打開這個網頁。';
+      msg.after(el('a', { class: 'out', href: location.pathname + '?openExternalBrowser=1', text: '用瀏覽器打開' }));
+      return new Promise(function () { /* 換瀏覽器才能繼續 */ });
+    }
+    btn.hidden = false;
     return new Promise(function (ok) {
       btn.onclick = function () {
         btn.disabled = true;
@@ -64,8 +76,9 @@ var HOST = (function () {
     try {
       // 不帶 cookie：同時登入幾個 Google 帳號都不影響
       res = await fetch(CFG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: token, fn: fn, args: args }) });
+      var text = await res.text(), out;
     } catch (e) { throw new Error('連不上資料，請檢查網路再試一次。'); }
-    var text = await res.text(), out;
+    finally { if (loading) { loading.remove(); loading = null; } }
     try { out = JSON.parse(text); } catch (e) { throw new Error('資料伺服器沒有正常回應，請稍後再試。'); }
     return out;
   }
@@ -1980,6 +1993,6 @@ server('getData').then(function (data) {
   document.querySelector('[data-go=todos]').hidden = !DB.owner1; document.querySelector('[data-go=building]').hidden = !DB.building;
   draw();
 }).catch(function (e) {
-  main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }));
+  main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }), el('button', { type: 'button', class: 'go', text: '再試一次', on: { click: function () { location.reload(); } } }));
 });
 })();
