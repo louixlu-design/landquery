@@ -21,6 +21,27 @@ var HOST = (function () {
   window.addEventListener('pagehide', function () { try { var s = JSON.parse(localStorage.getItem('test-step') || 'null'); if (s) { s.end = true; localStorage.setItem('test-step', JSON.stringify(s)); } } catch (e) { /* 同上 */ } });
   step('打開封面');
 
+  /* 瀏覽器會留舊檔，改版後看到的還是舊畫面。打開時問一次現在的版本，不同就自己重新載入。
+     登入後不動；登入過期又回到這頁，而且沒有打到一半的東西，才換。 */
+  var MINE = document.documentElement.getAttribute('data-v'), left = false;
+  function idle() {
+    if (cover) return !cover.querySelector('.gbtn') && !cover.querySelector('.enter').disabled;
+    return !loading && !valid() && !waiting && !SHOTS.length && !document.querySelector('.job') &&
+      !Array.from(document.querySelectorAll('textarea, input:not([type=search])')).some(function (i) { return i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue; });
+  }
+  async function renew() {
+    try {
+      if (!MINE || !idle()) return;
+      var page = await (await fetch(location.pathname, { cache: 'reload', credentials: 'omit' })).text(), now = (/data-v="([0-9a-f]+)"/.exec(page) || [])[1];
+      // 同一版只試一次，免得一直重新載入
+      if (!now || now === MINE || sessionStorage.getItem('renewed') === now || !idle()) return;
+      sessionStorage.setItem('renewed', now);
+      location.reload();
+    } catch (e) { /* 問不到就照舊用 */ }
+  }
+  renew();
+  document.addEventListener('visibilitychange', function () { if (document.hidden) left = true; else if (left) { left = false; renew(); } });
+
   function read(jwt) {
     var b = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
     return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b), function (c) { return c.charCodeAt(0); })));
@@ -120,7 +141,7 @@ var HOST = (function () {
     step: step,
     go: function (now, next) { history.replaceState(now, ''); history.pushState(next, ''); },
     onBack: function (fn) { window.addEventListener('popstate', function (e) { fn(e.state); }); },
-    readerUrl: function () { return Promise.resolve('access-reader.js'); },
+    readerUrl: function () { return Promise.resolve('access-reader.js' + (MINE ? '?v=' + MINE : '')); },
     sheet: function (db) { return db.sheet; },
     email: function () { return claims.email || ''; },
     ready: function () {
@@ -872,6 +893,7 @@ return function (main, v) {
 
 /* ---------- 待辦和人脈（只有主人看得到，後端也會擋） ---------- */
 var TODO_COLS = ['id', 'name', 'projects', 'group', 'parent', 'state', 'plan', 'due', 'done', 'rank', 'effort', 'kind', 'now', 'story', 'block', 'stamp', 'notion', 'visit', 'warn'];   // warn 不在試算表，是剛存完時日曆的問題
+var CALENDAR_ON = true;   // 後台還沒有日曆授權時，build.py 加 nocal 會改成 false
 var TODO_OPEN = ['進行中', '未開始', '暫緩'];
 function iso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 function later(days) { var d = new Date(); d.setDate(d.getDate() + days); return iso(d); }
@@ -1084,7 +1106,7 @@ function detail(t, opt, show, warn, shut) {
   if (t.rank === '很重要') facts.push('很重要');
   if (t.up) facts.push('屬於：' + t.up.title);
   return [el('p', { class: 'small facts' }, facts.map(function (f, i) { return [i ? '　' : '', f]; })),
-    t.open ? el('div', { class: 'actions' }, DB.can.owner && !t.visit ? link('我要親自到', function () { show(visitForm(t, warn, '', shut)); }) : '',
+    t.open ? el('div', { class: 'actions' }, CALENDAR_ON && DB.can.owner && !t.visit ? link('我要親自到', function () { show(visitForm(t, warn, '', shut)); }) : '',
       link('加下一步', function () { show(nextStep(t, warn, shut)); }), link('改要先等哪一筆', function () { show(waitForm(t, warn, shut)); })) : '',
     t.story || t.notion ? el('div', {}, t.story ? [el('div', { class: 'lab', text: '經過' }), words(t.story)] : '', t.notion ? el('p', {}, el('a', { href: t.notion, target: '_blank', rel: 'noopener noreferrer', text: '在 Notion 看原本這筆' })) : '') : ''];
 }
