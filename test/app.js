@@ -871,15 +871,17 @@ return function (main, v) {
 
 
 /* ---------- 待辦和人脈（只有主人看得到，後端也會擋） ---------- */
-var TODO_COLS = ['id', 'name', 'projects', 'group', 'parent', 'state', 'plan', 'due', 'done', 'rank', 'effort', 'kind', 'now', 'story', 'block', 'stamp', 'notion'];
+var TODO_COLS = ['id', 'name', 'projects', 'group', 'parent', 'state', 'plan', 'due', 'done', 'rank', 'effort', 'kind', 'now', 'story', 'block', 'stamp', 'notion', 'visit', 'warn'];   // warn 不在試算表，是剛存完時日曆的問題
 var TODO_OPEN = ['進行中', '未開始', '暫緩'];
 function iso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 function later(days) { var d = new Date(); d.setDate(d.getDate() + days); return iso(d); }
 function readTodo(row) {
-  var t = {}; TODO_COLS.forEach(function (c, i) { t[c] = row[i]; });
+  var t = {}; TODO_COLS.forEach(function (c, i) { t[c] = row[i] || ''; });
   t.pids = t.projects.split('、').filter(Boolean).map(Number);
   t.open = TODO_OPEN.indexOf(t.state) >= 0;
   t.date = (t.plan || t.due).slice(0, 10);   // 排定日期優先，沒排才看截止日期
+  t.go = t.open && t.visit && daysTo(t.visit.slice(0, 10)) >= 0;   // 還沒到的到場時間，比排定日期早就照它排
+  if (t.visit && (!t.date || t.go && t.visit.slice(0, 10) < t.date)) t.date = t.visit.slice(0, 10);
   var m = /^\[(等待|確認|瑕疵)\]\s*/.exec(t.name);
   t.mark = m ? m[1] : ''; t.title = m ? t.name.slice(m[0].length) : t.name;
   return t;
@@ -893,10 +895,12 @@ function shortDate(d) { var p = d.split('-').map(Number); return (p[0] === new D
 function when(t) {
   if (!t.open) return t.state === '封存' ? '封存' : t.done ? shortDate(t.done) + ' 完成' : '完成';
   if (!t.date) return '沒排日期';
+  if (t.go && t.visit.slice(0, 10) === t.date) return visitText(t.visit) + ' 要到';
   var n = daysTo(t.date);
   var time = /^.{10} (\d\d:\d\d)$/.exec(t.plan);
   return n < 0 ? '晚 ' + -n + ' 天' : (n === 0 ? '今天' : n === 1 ? '明天' : shortDate(t.date)) + (time ? ' ' + time[1] : '');
 }
+function visitText(v) { var n = daysTo(v.slice(0, 10)); return (n === 0 ? '今天' : n === 1 ? '明天' : shortDate(v.slice(0, 10))) + v.slice(10); }
 var RANK = { '很重要': 0, '重要': 1, '一般': 2, '': 3, '緩': 4 };
 function byDate(a, b) { return (a.date || '9999') < (b.date || '9999') ? -1 : (a.date || '9999') > (b.date || '9999') ? 1 : byRank(a, b); }
 function byRank(a, b) { return RANK[a.rank] - RANK[b.rank] || (a.stamp < b.stamp ? 1 : a.stamp > b.stamp ? -1 : 0); }
@@ -921,7 +925,7 @@ async function sendTodo(button, warn, job, text, undo, contact) {
     if (i < 0) all.push(t); else all[i] = t;
     linkTodos(DB); busy = false;
     view.scroll = window.scrollY; draw();
-    toast(text, undo ? function () { undo(t); } : null);
+    toast(t.warn ? '待辦存好了。' + t.warn : text, undo ? function () { undo(t); } : null);
   } catch (e) {
     busy = false; if (button) button.disabled = false;
     if (warn) warn.append(el('p', { class: 'warn', role: 'alert', text: reason(e) })); else toast('沒有存成功：' + reason(e));
@@ -951,23 +955,78 @@ function todoBody(t, kids, opt) {
   if (t.rank === '很重要') facts.push('很重要');
   var out = [facts.length ? el('p', { class: 'small facts' }, facts.map(function (f, i) { return [i ? '　' : '', f]; })) : '',
     t.up && !opt.child ? el('p', { class: 'small', text: '屬於：' + t.up.title }) : '',
+    t.visit ? visitLine(t) : '',
     t.wait.length ? el('p', { class: 'small', text: '要先等：' + t.wait.map(function (x) { return x.title; }).join('、') }) : '',
     t.now ? el('p', { text: t.now }) : '',
     kids.length ? todoList('kids' + t.id, kids, { project: opt.project, child: true }) : ''];
   if (t.open) {
     var done = el('button', { type: 'button', class: 'go', text: '完成' }), edit = el('button', { type: 'button', class: 'go line', text: '更新', 'aria-expanded': 'false' });
+    var come = DB.can.owner && !t.visit ? el('button', { type: 'button', class: 'go line', text: '我要親自到', on: { click: function () {
+      warn.textContent = form.textContent = ''; acts.hidden = true;
+      form.append(visitForm(t, warn, '', function () { form.textContent = warn.textContent = ''; acts.hidden = false; }));
+    } } }) : '', acts = el('div', { class: 'actions' }, done, edit, come);
     done.addEventListener('click', function () { finish(t, done, warn); });
     edit.addEventListener('click', function () {
-      var on = !form.firstChild; form.textContent = ''; edit.setAttribute('aria-expanded', String(on)); done.hidden = on; edit.textContent = on ? '取消' : '更新';
+      var on = !form.firstChild; form.textContent = ''; edit.setAttribute('aria-expanded', String(on)); done.hidden = on; if (come) come.hidden = on; edit.textContent = on ? '取消' : '更新';
       if (on) { form.append(todoForm(t, warn)); form.querySelector('textarea').focus(); }
     });
-    out.push(form, warn, el('div', { class: 'actions' }, done, edit));
+    out.push(form, warn, acts);
   } else {
     var back = link('改回未完成', function () { sendTodo(back, warn, function () { return server('saveTodo', t.id, t.stamp, { act: 'reopen' }); }, '改回未完成：' + t.title); });
     out.push(back, warn);
   }
   if (t.story || t.notion) out.push(fold('經過', '', function () { return [t.story ? words(t.story) : '', t.notion ? el('p', {}, el('a', { href: t.notion, target: '_blank', rel: 'noopener noreferrer', text: '在 Notion 看原本這筆' })) : '']; }, { free: true }));
   return out;
+}
+/* 到場時間。打開時另外問日曆：他在日曆改過時間，這裡就跟著改。 */
+function visitLine(t) {
+  var text = el('p', {}, el('b', { text: '到場 ' + slash(t.visit) })), note = el('p', { class: 'small', role: 'status' }), form = el('div', {}), warn = el('div', {}), acts = el('div', { class: 'actions' }), place = '';
+  if (!DB.can.owner) return text;
+  function buttons(made) {
+    var drop = link('不用到了', function () { sendTodo(drop, warn, function () { return server('dropVisit', t.id, t.stamp); }, '取消到場：' + t.title); });
+    acts.textContent = '';
+    acts.append(made ? link('改到場時間', function () { acts.hidden = true; form.append(visitForm(t, warn, place, function () { form.textContent = warn.textContent = ''; acts.hidden = false; })); }) : '', drop);
+  }
+  if (t.open) buttons(true);
+  note.textContent = '核對日曆…';
+  server('readVisit', t.id).then(function (r) {
+    note.textContent = r.gone ? '日曆上找不到這筆，可能被刪了，或上次沒寫進去。按「改到場時間」再存一次就會補上。' : r.place ? '地點：' + r.place : '';
+    if (r.gone) return;
+    place = r.place;
+    if (!r.made && t.open && !form.firstChild) { buttons(false); note.textContent += (note.textContent ? '。' : '') + '連到日曆原有的行程，要改時間請在日曆改。'; }
+    if (r.row) {
+      var now = readTodo(r.row); ['visit', 'stamp', 'date', 'go'].forEach(function (k) { t[k] = now[k]; });
+      text.textContent = ''; text.append(el('b', { text: '到場 ' + slash(t.visit) }), '（日曆改過，已跟著改）');
+    }
+  }, function (e) { note.textContent = reason(e); });
+  return el('div', {}, text, note, form, warn, acts);
+}
+function visitForm(t, warn, place, close) {
+  var day = el('input', { type: 'date' }), time = el('input', { type: 'time' }), where = el('input', { type: 'text', maxlength: 200, placeholder: '可以不填' }), save = el('button', { type: 'button', class: 'go', text: '存起來' }), pick = el('div', {});
+  day.value = (t.visit || t.date).slice(0, 10); time.value = t.visit.slice(11); where.value = place || '';
+  function send(btn, to) {
+    var at = { date: day.value, time: time.value, place: where.value, link: to || '' };
+    sendTodo(btn, warn, function () { return server('saveVisit', t.id, t.stamp, at); }, '放進日曆了，' + visitText(at.date + ' ' + at.time) + '：' + t.title);
+  }
+  [day, time].forEach(function (x) { x.addEventListener('input', function () { pick.textContent = ''; save.hidden = false; }); });
+  save.addEventListener('click', async function () {
+    if (busy) return;
+    warn.textContent = '';
+    if (!day.value || !time.value) { warn.append(el('p', { class: 'warn', role: 'alert', text: '請選哪一天、幾點要到。' })); return; }
+    if (t.visit) { send(save); return; }
+    var near = [], asked = day.value + time.value; busy = save.disabled = true;
+    try { near = await server('nearVisits', t.id, { date: day.value, time: time.value }); } catch (e) { near = []; }   // 日曆讀不到也照存，存的時候會講
+    busy = save.disabled = false;
+    if (asked !== day.value + time.value) return;
+    if (!near.length) { send(save); return; }
+    save.hidden = true; pick.textContent = '';
+    pick.append(el('p', { text: '日曆那天已經有這些，是同一件事嗎？' }), el('div', { class: 'rows' }, near.map(function (n) {
+      var b = link('連到這筆', function () { send(b, n[0]); });
+      return el('div', { class: 'inside near' }, el('span', { text: n[2] + '　' + n[1] }), b);
+    })), el('div', { class: 'actions' }, el('button', { type: 'button', class: 'go', text: '都不是，另外新增', on: { click: function (e) { send(e.currentTarget); } } })));
+  });
+  return el('div', { class: 'todoform' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', {}, '哪一天', day), el('label', {}, '幾點', time), el('label', { class: 'grow' }, '地點', where)), pick, el('div', { class: 'actions' }, save, link('取消', close)),
+    el('p', { class: 'small', text: '會放進你的「工作」日曆，預設 1 小時。日曆有分享給別人的話，他們也看得到標題。' }));
 }
 function todoForm(t, warn) {
   var note = el('textarea', { rows: 3, maxlength: 500, placeholder: '例如：已回交通局，等發文' }), pick = nextDate(later(7));
@@ -1120,8 +1179,7 @@ function showTodos() {
   search.addEventListener('click', function () { finder.hidden = !finder.hidden; search.setAttribute('aria-expanded', String(!finder.hidden)); query.t = finder.hidden ? undefined : ''; box.value = ''; paint(); if (!finder.hidden) box.focus(); });
   add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on) { top.append(newTodo(function () { add.click(); }, null, inside && inside.exact && inside.group ? inside.group : '')); top.querySelector('input').focus(); } });
   box.addEventListener('input', function () { query.t = box.value; delete seen().shown.hit; paint(); });
-  main.append(el('div', { class: 'headline' }, el('h1', { text: '待辦' }), el('div', { class: 'actions' }, search, add)),
-    el('p', { class: 'small' }, el('span', { class: 'tag blue', text: '試用' }), ' 這是從 Notion 匯入的副本。在這裡改不會回到 Notion；正式切換前會重匯，這裡試改的會被蓋掉。'), top, finder, body);
+  main.append(el('div', { class: 'headline' }, el('h1', { text: '待辦' }), el('div', { class: 'actions' }, search, add)), top, finder, body);
   if (DB.todoError) { body.append(el('p', { class: 'warn', text: '待辦讀不出來：' + DB.todoError })); search.hidden = add.hidden = true; return; }
   function paint() {
     body.textContent = '';
