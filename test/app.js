@@ -35,8 +35,13 @@ var HOST = (function () {
       var page = await (await fetch(location.pathname, { cache: 'reload', credentials: 'omit' })).text(), now = (/data-v="([0-9a-f]+)"/.exec(page) || [])[1];
       // 同一版只試一次，免得一直重新載入
       if (!now || now === MINE || sessionStorage.getItem('renewed') === now || !idle()) return;
+      // 網頁還沒載完就重新載入，Chrome 會當作沒這回事，所以等載完
+      if (document.readyState !== 'complete') await new Promise(function (ok) { window.addEventListener('load', function () { setTimeout(ok, 50); }); setTimeout(ok, 4000); });
+      if (!idle()) return;
       sessionStorage.setItem('renewed', now);
       location.reload();
+      // 還是沒換的話，換一個瀏覽器沒存過的網址
+      setTimeout(function () { if (idle()) location.replace(location.pathname + '?r=' + now); }, 2000);
     } catch (e) { /* 問不到就照舊用 */ }
   }
   renew();
