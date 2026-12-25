@@ -1049,7 +1049,7 @@ function jobCard(j, opt, person) {
 function waitNames(j) { var w = []; j.all.forEach(function (t) { if (t.open) t.wait.forEach(function (x) { if (w.indexOf(x.title) < 0 && x.job !== j) w.push(x.title); }); }); return w.join('、'); }
 function stepsBody(j, opt) {
   var done = j.steps.filter(function (t) { return !t.open; }), open = j.steps.filter(function (t) { return t.open; }), box = [], ask = ASK && ASK.job === j.id ? ASK : null, key = 'step' + j.id, mem = seen().shown;
-  if (j.cur === j.root && !j.root.step && !ask) box.push(panel(j.root, opt));
+  if (j.cur === j.root && !j.root.step && !ask) box.push.apply(box, panel(j.root, opt));
   if (done.length > 1) box.push(fold('做完 ' + done.length + ' 步', '', function () { return paged(done, 'did' + j.id, function (t) { return stepRow(t, j, opt); }, 'steps'); }, { free: true }));
   else if (done.length) box.push(el('div', { class: 'steps' }, stepRow(done[0], j, opt)));
   if (ask && ask.close) box.push(askClose(j));
