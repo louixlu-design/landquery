@@ -125,7 +125,15 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 .stepin { min-width: 0; padding-top: 2px; overflow-wrap: anywhere; } .stepin > .small { margin: 2px 0 0; } .stepname { min-height: 28px; padding: 0; border: 0; background: none; color: #53605A; font-size: 16px; text-align: left; cursor: pointer; } .stepname:hover { text-decoration: underline; } .stepbody { margin-top: 8px; } .taskcard .fold { margin: 0; border: 0; background: none; } .taskcard .fold > summary { min-height: 44px; padding: 0; gap: 8px; } .taskcard .fold > summary b { font-size: 15px; font-weight: 400; color: #1B5B47; } .taskcard .fold > summary:hover { background: none; text-decoration: underline; } .taskcard .fold > .in { padding: 4px 0 10px 18px; border: 0; }
 .ask { padding: 14px 0; } .acts { gap: 8px 10px; margin: 10px 0 0; } .acts .off { margin-left: auto; padding: 0 4px; } .now { margin: 6px 0; } p.now { white-space: pre-wrap; overflow-wrap: anywhere; } .person { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid #E6EAE7; }
 .ticks { margin: 8px 0; } .todoform .tick { display: flex; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid #E6EAE7; font-size: 16px; color: inherit; cursor: pointer; } .todoform .tick input { flex: none; width: 20px; min-height: 20px; } .todoform input[type=text], .todoform input[type=search] { display: block; width: 100%; margin-top: 4px; }
+/* 建案：左欄多了戶別和施工階段 */
+.sidehead { margin: 6px 14px 2px; font-size: 13px; color: #53605A; } .others.phone { display: none; } .stages[hidden] { display: block !important; }
+.cardtag { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 0 12px; max-width: 45%; margin-left: auto; font-size: 14px; color: #53605A; text-align: right; } .cardtag .late { font-weight: 700; } .taskcard > summary:has(.cardtag)::after { margin-left: 0; } .taskcard > summary:has(.cardtag) .cardhead { flex: 1; }
+.taskcard > summary:has(.cardtag) .cardhead .small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
+.blines > .bline { border-top: 1px solid #E6EAE7; } .blines > .bline:first-child { border-top: 0; padding-top: 0; }
+.bline { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; align-items: center; padding: 10px 0; } .blinein { min-width: 0; overflow-wrap: anywhere; } .blinein p { margin: 2px 0 0; } .blinein .stepname { color: inherit; } .blinein .link { min-height: 28px; } .lineacts { display: flex; gap: 8px; } .blinemore { grid-column: 1 / -1; min-width: 0; } .blinemore > div:not([hidden]):not(:empty) { margin-top: 8px; }
+.askcheck { margin: 0 0 14px; border: 2px solid #1B5B47; }
 @media (max-width: 860px) {
+  .others.phone { display: flex; } .desk { display: none; } .stages[hidden] { display: none !important; }
   .todos2 { grid-template-columns: minmax(0, 1fr); gap: 12px; } .side { display: none; margin-top: 8px; } .side.on { display: block; }
   .sidepick { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; padding: 8px 16px; border: 2px solid #1B5B47; border-radius: 8px; background: #fff; color: inherit; font-size: 16px; text-align: left; cursor: pointer; } .sidepick::after { content: '▾'; color: #1B5B47; } .sidepick[aria-expanded=true]::after { content: '▴'; }
 }
@@ -139,7 +147,7 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
   .picks { gap: 5px; font-size: 14px; } .picks button { min-width: 0; padding: 5px 3px; font-size: 14px; } .picks button span { display: block; }
   .pics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bigpic { height: 58vh; } .bigpic img { max-height: 58vh; }
   .shots > summary { grid-template-columns: auto minmax(0, 1fr) auto; } .shots > summary b { grid-column: 2; grid-row: 1; } .rows > .shots > summary .hint { grid-column: 2; grid-row: 2; margin: 0; text-align: left; } .shots > summary .shot { grid-column: 3; grid-row: 1 / 3; }
-  .what { display: block; margin: 0; } .tabs button .count { display: inline; }
+  .bline { grid-template-columns: minmax(0, 1fr); } .lineacts { margin-top: 8px; } .lineacts .go { flex: 1; } .what { display: block; margin: 0; } .tabs button .count { display: inline; }
   th, td { padding: 9px 10px; } .job { padding: 16px; }
 }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
