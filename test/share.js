@@ -15,6 +15,12 @@ function num(n, d) { return Number(n).toLocaleString('en-US', { minimumFractionD
 function day(d) { return d.replace(/-/g, '/'); }
 function lot(no) { var p = no.split('-').map(Number); return p[0] * 10000 + (p[1] || 0); }
 function fold(title, hint, open, body) { return el('details', { class: 'fold', open: open ? 'open' : '' }, el('summary', {}, el('b', { text: title }), el('span', { class: 'hint', text: hint })), el('div', { class: 'in' }, body)); }
+/* 「某段 42」「某段 235」合成「某段 42、235」，段名只寫一次 */
+function lotText(list) {
+  var by = {}, order = [];
+  list.forEach(function (t) { var m = /^(.*) (\d[\d-]*)$/.exec(t), k = m ? m[1] : t; if (!by[k]) { by[k] = []; order.push(k); } if (m) by[k].push(m[2]); });
+  return order.map(function (k) { return by[k].length ? k + ' ' + by[k].sort(function (a, b) { return lot(a) - lot(b); }).join('、') : k; }).join('；');
+}
 /* 先列 10 筆，按了才列全部 */
 function rowsOf(items, make) {
   var body = el('tbody', {}, items.slice(0, 10).map(make)), more = null;
@@ -24,7 +30,7 @@ function rowsOf(items, make) {
   }
   return [body, more];
 }
-return function (main, v) {
+function show(main, v) {
   function stat(label, value) { return el('div', {}, el('span', { text: label }), el('strong', { text: value })); }
   var rows = v.rows.sort(function (a, b) { return a.house - b.house || (a.place < b.place ? -1 : a.place > b.place ? 1 : 0) || lot(a.no) - lot(b.no); });
   var bank = rows.some(function (r) { return r.owners; });
@@ -44,10 +50,12 @@ return function (main, v) {
     fold('每筆土地和房屋', rows.length + ' 筆', true, [el('div', { class: 'box' }, el('table', {}, heads(bank ? ['地段／地址', '地號', '使用分區', '>總面積 ㎡', '所有權人、持分', '>持有坪數', '>公告現值／㎡'] : ['類別', '地段／地址', '地號', '使用分區', '使用地類別', '>持份', '>坪數']), lands[0])), lands[1]]),
     !v.rights ? '' : fold('抵押設定（尚未塗銷、尚未解除）', v.rights.length ? v.rights.length + ' 筆' : '無設定', false, !v.rights.length ? el('p', { text: '無設定' }) :
       el('div', { class: 'box' }, el('table', {}, heads(['權利人／擔保標的', '權利種類', '>設定金額', '設定日期', '收件字號']),
-        el('tbody', {}, v.rights.map(function (r) { return el('tr', {}, el('td', {}, r.holder, el('br'), el('span', { class: 'small', text: r.lots.join('、') })), el('td', { text: r.type }), el('td', { class: 'n', text: num(r.amount, 0) }), el('td', { text: day(r.date) }), el('td', { text: r.receipt })); }))))),
+        el('tbody', {}, v.rights.map(function (r) { return el('tr', {}, el('td', {}, r.holder, el('br'), el('span', { class: 'small', text: lotText(r.lots) })), el('td', { text: r.type }), el('td', { class: 'n', text: num(r.amount, 0) }), el('td', { text: day(r.date) }), el('td', { text: r.receipt })); }))))),
     bank ? el('p', { class: 'small', text: '抵押設定依設定日期排列，順位以謄本為準。公告現值取自謄本，下面是公告年月。' }) : '',
     el('p', { class: 'small', text: '僅供參考，實際以地政機關最新謄本為準。這個網址到 ' + day(v.until) + ' 為止，每次開啟會留下時間紀錄。' }));
-};
+}
+show.lots = lotText;
+return show;
 })();
 
 function say(text) {
