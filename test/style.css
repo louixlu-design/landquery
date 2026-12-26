@@ -168,6 +168,10 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 .addform.job { margin: 0 0 16px; border: 2px solid #1B5B47; } .addrest { margin-top: 12px; border-top: 1px solid #E6EAE7; } .addrest > summary { min-height: 44px; padding: 10px 0; color: #1B5B47; cursor: pointer; } .addmore { display: grid; gap: 0 28px; } .addmore > label { grid-column: 1 / -1; }
 @media (min-width: 1000px) { .addmore { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 @media (max-width: 700px) { .pastnow { display: block; } .pastnow .actions { margin-top: 6px; } .lastdone { padding: 8px 14px; } }
+.planbox { display: flex; align-items: center; gap: 12px; margin: 12px 0; padding: 6px 8px 6px 14px; border-radius: 6px; background: #F3F6F3; } .planbox .planat { flex: 1; min-width: 0; } .planbox .go { flex: none; } .cardtag .soon { font-weight: 700; color: #1B5B47; }
+.planday { display: flex; align-items: center; gap: 12px; margin: 8px 0 4px; } .planday input { flex: 0 1 240px; min-width: 0; } .planpick [hidden] { display: none; } .planpick > p { margin: 8px 0 0; }
+.planline.job { margin: 0; padding: 0 18px; } .planline .bline { padding: 12px 0; } .plansub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; } .plansub span + span { margin-left: 14px; }
+@media (max-width: 700px) { .planline .bline { grid-template-columns: minmax(0, 1fr) auto; } .planline .lineacts { margin-top: 0; } }
 body { padding-bottom: 48px; } .testband { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; margin: 0; padding: 6px 16px; background: #7A1F3D; color: #fff; text-align: center; font-size: 15px; }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
 .gate > div { width: min(420px, 100%); padding: 28px; background: #fff; border-radius: 8px; }
