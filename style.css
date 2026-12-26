@@ -190,6 +190,21 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
   .cgantt .chead, .cbar { grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; } .cgantt .ctrack { grid-column: 1 / -1; grid-row: 2; } .cgantt .chead .cwords, .cbar .cwords { padding: 0; text-align: right; } .cbar { padding: 8px 0 4px; } .cbar > b, .cbar > .link { padding: 0; } .caxis { grid-template-columns: minmax(0, 1fr); } .caxis > span:first-child { display: none; } .ctrack u.now, .ctrack u.due { top: 0; bottom: 0; }
   .cmonth, .cmonth.nowide { display: block; } .cmonth.noslim { display: none; }
 }
+.sheet { overflow: hidden; padding: 0; } .sheet .paper { width: 794px; border: 1px solid #C9D1CC; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+.form label.tick { display: flex; flex-direction: row; align-items: center; gap: 6px; min-height: 44px; } label.tick input { width: 20px; height: 20px; min-height: 0; }
+.paper { width: 100%; border-collapse: collapse; background: #fff; color: #000; font-size: 13px; line-height: 1.45; } .paper > thead > tr > td, .paper > tfoot > tr > td { height: 13mm; padding: 0; border: 0; background: #fff; } .paper > tbody > tr > td { padding: 0 13mm; border: 0; vertical-align: top; }
+.ptop { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 14px; } .ptop h2 { margin: 0; font-size: 27px; } .ptop p { margin: 0; text-align: right; font-size: 13px; }
+.pfacts { display: grid; grid-template-columns: 1.1fr 1.3fr 1fr 1fr; gap: 12px 16px; margin-bottom: 16px; } .pfacts span { display: block; color: #555; font-size: 12px; } .pfacts b { font-size: 19px; line-height: 1.3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.paper h3 { margin: 22px 0 8px; font-size: 16px; break-after: avoid; } .paper .pnote { margin: 10px 0; color: #555; font-size: 12px; }
+.paper table { width: 100%; border-collapse: collapse; } .paper table th { padding: 6px; background: #E6E6E6; color: #000; text-align: left; font-size: 13px; white-space: nowrap; } .paper table td { padding: 5px 6px; border-bottom: 1px solid #DDD; background: none; text-align: left; vertical-align: top; font-size: 13px; } .paper table .n { text-align: right; font-variant-numeric: tabular-nums; } .paper table tr { break-inside: avoid; }
+.paper .whole { break-inside: avoid; } .paper .holders { width: 60%; } .paper .rights td div { font-size: 12px; }
+#printing { display: none; }
+@media print {
+  @page { size: A4; margin: 0; }
+  html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; } body > *:not(#printing) { display: none !important; } #printing { display: block; } #printing * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+
+.loss { color: #A32A2A; } .dealat { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 4px 20px 12px 0; vertical-align: middle; } .dealat select { min-height: 44px; font-size: 16px; } .dealat input { width: 20px; height: 20px; }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
 .gate > div { width: min(420px, 100%); padding: 28px; background: #fff; border-radius: 8px; }
 .gbtn { min-height: 44px; color-scheme: light; }
@@ -202,24 +217,20 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 .enter:hover { background: rgba(255,255,255,.12); }
 .cover { --full: 100svh; } @supports not (height: 100svh) { .cover { --full: 100vh; } }
 .cover.guest { display: block; place-items: normal; padding: 0; overflow-y: auto; scroll-behavior: smooth; }
-/* 第一個畫面：直的螢幕上下留 80px 放標誌和提示；橫的螢幕圖撐滿高度，標誌和提示放兩側 */
+/* 第一個畫面是整張圖，不裁切；大小和擺法（sides、bands、bar）由 poster.js 依畫面算 */
 .guest .hero { position: relative; display: grid; place-items: center; height: var(--full); min-height: 300px; overflow: hidden; }
 .guest .back { position: absolute; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); object-fit: cover; filter: blur(24px) brightness(.6); }
-.guest .pic1 { position: relative; width: min(100vw, calc(var(--full) - 160px)); } .guest .poster { display: block; width: 100%; height: auto; }
+.guest .pic1 { position: relative; max-width: 100%; } .guest .poster { display: block; width: 100%; height: auto; }
 .guest .enter { position: absolute; top: 12px; left: 12px; z-index: 1; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 12px 0 0; border: 0; border-radius: 28px; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
 .guest .enter img { display: block; border-radius: 50%; } .guest .enter strong { font-size: 20px; letter-spacing: .08em; } .guest .enter[hidden] { display: flex; pointer-events: none; }
 .guest .enter:focus-visible, .guest .down:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .guest .down { position: absolute; bottom: 16px; left: 50%; z-index: 1; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 24px; background: #fff; color: #1B4A3B; font-weight: 700; text-decoration: none; white-space: nowrap; transform: translateX(-50%); }
 .guest .in { position: absolute; bottom: 76px; left: 12px; z-index: 2; box-sizing: border-box; max-width: calc(100% - 24px); gap: 14px; padding: 16px; border-radius: 8px; background: #1B4A3B; box-shadow: 0 4px 20px rgba(0,0,0,.45); }
 .guest .in:has(.note:empty):not(:has(.gbtn)) { display: none; }
-@media (min-aspect-ratio: 3/2) {
-  .guest .hero { min-height: 0; }
-  .guest .pic1 { width: var(--full); }
-  .guest .enter { flex-direction: column; gap: 4px; padding: 0; border-radius: 12px; } .guest .enter strong { font-size: 16px; letter-spacing: 0; }
-  .guest .in { top: 104px; bottom: auto; max-width: max(190px, calc((100vw - var(--full)) / 2 - 36px)); }
-  .guest .down { right: 12px; left: auto; padding: 0 12px; transform: none; }
-}
-@media (min-aspect-ratio: 3/2) and (min-width: 1100px) { .guest .enter { top: 24px; left: 24px; } .guest .in { top: 116px; left: 24px; } .guest .down { right: 24px; bottom: 24px; padding: 0 22px; } }
+.guest .sides .enter { flex-direction: column; gap: 4px; padding: 0; border-radius: 12px; } .guest .sides .enter strong { font-size: 16px; letter-spacing: 0; }
+.guest .sides .in { top: 104px; bottom: auto; max-width: 200px; } .guest .sides .down { right: 12px; left: auto; flex-direction: column; gap: 0; padding: 8px 10px; border-radius: 12px; transform: none; line-height: 1.3; }
+.guest .roomy .enter { top: 24px; left: 24px; } .guest .roomy .in { top: 116px; left: 24px; max-width: 280px; } .guest .roomy .down { right: 24px; bottom: 24px; flex-direction: row; gap: 8px; padding: 0 22px; border-radius: 24px; }
+.guest .bar { grid-template-rows: 64px 1fr; } .guest .bar .pic1 { grid-row: 2; } .guest .bar .enter { top: 4px; } .guest .bar .down { top: 8px; right: 12px; bottom: auto; left: auto; padding: 0 16px; transform: none; } .guest .bar .in { top: 38%; bottom: auto; }
 @media (prefers-reduced-motion: reduce) { .cover.guest { scroll-behavior: auto; } }
 .guest .contact { padding: 22px 16px 34px; }
 .guest .contact h2 { margin: 0 0 4px; font-size: 20px; color: inherit; } .guest .contact p { margin: 0; }
@@ -235,10 +246,13 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 .ask details { margin-top: 12px; font-size: 14px; color: #53605A; } .ask summary { min-height: 32px; cursor: pointer; } .ask details p { margin: 0 0 8px; }
 .newcount { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 10px; background: #1B5B47; color: #fff; font-size: 13px; line-height: 20px; text-align: center; }
 .guestask { white-space: pre-wrap; overflow-wrap: anywhere; }
-.guest .giftbtn { position: absolute; top: 16px; right: 12px; z-index: 1; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: #D9B777; color: #2A2110; cursor: pointer; } .guest .giftbtn[hidden] { display: none; } .guest .giftbtn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-.guest .spot { right: auto; display: block; border-radius: 12px; background: none; } .spot::after { content: ''; position: absolute; inset: -6px; } .spot img { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* 藏在圖上的小禮物：透明的按鈕，手指點的範圍至少 48px */
+.guest .giftbtn { position: absolute; z-index: 1; padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; } .guest .giftbtn[hidden] { display: none; } .guest .giftbtn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.giftbtn::after { content: ''; position: absolute; top: 50%; left: 50%; width: 100%; height: 100%; min-width: 48px; min-height: 48px; transform: translate(-50%, -50%); }
+.giftbtn::before { content: ''; position: absolute; inset: -35%; border-radius: 50%; background: radial-gradient(closest-side, rgba(255,240,190,.95), rgba(255,226,150,.45) 45%, transparent); opacity: 0; pointer-events: none; } .hatted::before { display: none; }
+.giftbtn img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .guest .swap { min-height: 44px; margin-left: 8px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; font-size: 14px; text-decoration: underline; opacity: .8; cursor: pointer; }
-@media (prefers-reduced-motion: no-preference) { .hat { transform-origin: 56% 78%; animation: hatnod 6s 2s ease-in-out infinite; } }
+@media (prefers-reduced-motion: no-preference) { .giftbtn::before { animation: spotglow 6s 2s ease-in-out infinite; } .hat { transform-origin: 56% 78%; animation: hatnod 6s 2s ease-in-out infinite; } }
 @keyframes hatnod { 0%, 84%, 100% { transform: none; } 88%, 96% { transform: rotate(-6deg); } 92% { transform: rotate(5deg); } }
 .gift { box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden auto; background: linear-gradient(#1B4A3B, #0E2A21); color: #fff; text-align: center; }
 .gift button { font: inherit; cursor: pointer; } .gift button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
@@ -268,3 +282,4 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 @keyframes giftlid { 0% { opacity: 1; transform: none; } 60% { opacity: 1; } 100% { opacity: 0; transform: translate(60px, -90px) rotate(48deg); } }
 @keyframes giftleaf { 0% { opacity: 0; transform: none; } 10%, 80% { opacity: .9; } 100% { opacity: 0; transform: translate(40px, 105vh) rotate(420deg); } }
 .guest .note { text-wrap: balance; }
+@keyframes spotglow { 0%, 76%, 100% { opacity: 0; } 82%, 94% { opacity: .75; } 88% { opacity: .25; } }
