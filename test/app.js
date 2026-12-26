@@ -3,12 +3,16 @@
 if (window.top !== window.self) return;
 document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="guests" hidden>留言</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
-var DB = null, view = { name: 'search' }, query = { q: '', owner: '', kind: '', state: '' }, busy = false;
+/* 同一份程式開兩個地方：工作平台，和另外一個網址的財務後台（desk/）。財務的資料只有財務後台會要，後端也只送給它。 */
+var FIN = document.documentElement.getAttribute('data-app') === 'fin', HOME = FIN ? 'finance' : 'search';
+if (FIN) document.querySelector('header strong').textContent = '財務後台';
+else document.querySelectorAll('[data-go=finance], [data-go=update]').forEach(function (b) { b.remove(); });
+var DB = null, view = { name: HOME }, query = { q: '', owner: '', kind: '', state: '' }, busy = false;
 var PING = 0.3025;
 
 /* GitHub 版：先用 Google 登入拿到身分憑證，每次呼叫後端都帶上。憑證只放在記憶體，關掉網頁就沒了。 */
 var HOST = (function () {
-  var CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false, cover = document.getElementById('cover'), home = cover, loading = null;
+  var FIN = document.documentElement.getAttribute('data-app') === 'fin', CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false, cover = document.getElementById('cover'), home = cover, loading = null;
   // LINE、FB 這類程式裡的瀏覽器，Google 不給登入
   var inside = /\bLine\//i.test(navigator.userAgent) ? 'LINE' : /FBAN|FBAV|FB_IAB|Instagram|MicroMessenger/i.test(navigator.userAgent) ? '這個程式' : '';
 
@@ -67,11 +71,11 @@ var HOST = (function () {
   function signIn(note) {
     if (waiting) return waiting;
     waiting = (cover ? opened(note) : gsi()).then(function (id) {
-      return new Promise(function (ok) {
+      return new Promise(function (ok, fail) {
         var spot = el('div', { class: 'gbtn' }), front = cover;
         if (front) { front.querySelector('.enter').hidden = true; front.querySelector('.in').append(spot); }
-        var box = front || el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '工作平台' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot));
-        if (!front) document.body.append(box);
+        var box = front || el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '工作平台' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot, link('先不登入，回到畫面', function () { id.cancel(); box.remove(); fail(new Error('還沒登入，所以這一步沒有做。要做的話再按一次。')); })));
+        if (!front) cover_(box);
         function done(r) {
           token = r.credential; claims = read(token); step('登入成功');
           id.cancel();
@@ -81,13 +85,19 @@ var HOST = (function () {
           ok();
         }
         HOST.done = done;
-        if (!started) { started = true; id.initialize({ client_id: CFG.clientId, callback: function (r) { HOST.done(r); }, auto_select: !phone, cancel_on_tap_outside: false }); }
+        if (!started) { started = true; id.initialize({ client_id: CFG.clientId, callback: function (r) { HOST.done(r); }, auto_select: !phone && !FIN, cancel_on_tap_outside: false }); }
         id.renderButton(spot, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with', locale: 'zh_TW' });
-        if (!phone) id.prompt();
+        if (!phone && !FIN) id.prompt();
       });
     });
     waiting.catch(function () { waiting = null; });
     return waiting;
+  }
+  /* 放大的地籍圖、照片打開時，瀏覽器會鎖住它後面的東西；登入畫面要放進最上面那個框，才按得到。框關了就搬回網頁上。 */
+  function cover_(box) {
+    var top = Array.from(document.querySelectorAll('dialog[open]')).pop();
+    (top || document.body).append(box);
+    if (top) top.addEventListener('close', function () { if (box.parentNode === top) cover_(box); }, { once: true });
   }
   /* 封面是公開的訪客區：一張圖和聯絡資訊，免登入。按了左上角的標誌才載入 Google 登入。 */
   function opened(note) {
@@ -117,7 +127,7 @@ var HOST = (function () {
     google.accounts.id.disableAutoSelect(); token = ''; claims = {}; uncover();
     cover = home; document.body.prepend(home); home.scrollTop = 0; step('不在名單，回到訪客區');
     // 對訪客只說歡迎，不提名單、不顯示信箱；登錯帳號的人可以按旁邊的小字換
-    var again = signIn('歡迎你來！有想問的，往下拉留言給我們。');
+    var again = signIn(FIN ? '這個帳號不能進來。' : '歡迎你來！有想問的，往下拉留言給我們。');
     home.querySelector('.note').append(el('button', { type: 'button', class: 'swap', text: '換帳號', on: { click: function (e) { e.target.remove(); home.querySelector('.enter').click(); } } }));
     home.dispatchEvent(new Event('gift'));
     return again;
@@ -126,8 +136,8 @@ var HOST = (function () {
   /* 全部資料分 6 份同時要，比一次要快很多。收訊不好掉了一份，就再要一次那份。 */
   async function sendAll() {
     try {
-      var got = await Promise.all([0, 1, 2, 3, 4, 5].map(function (n) {
-        var ask = [{ part: n, last: last, device: navigator.userAgent }];
+      var got = await Promise.all((FIN ? [0, 1, 2, 3] : [0, 1, 2, 3, 4, 5]).map(function (n) {
+        var ask = [{ part: n, last: last, device: navigator.userAgent, app: FIN ? 'fin' : '' }];
         return send('getData', ask).catch(function () { return send('getData', ask); });
       }));
       var bad = got.filter(function (o) { return o.login || o.denied || o.error; })[0];
@@ -159,18 +169,19 @@ var HOST = (function () {
   }
   return {
     call: call,
+    leave: function () { google.accounts.id.disableAutoSelect(); location.reload(); },
     step: step,
     go: function (now, next) { history.replaceState(now, ''); history.pushState(next, ''); },
     onBack: function (fn) { window.addEventListener('popstate', function (e) { fn(e.state); }); },
-    readerUrl: function () { return Promise.resolve('access-reader.js' + (MINE ? '?v=' + MINE : '')); },
+    readerUrl: function () { return Promise.resolve((FIN ? '../' : '') + 'access-reader.js' + (MINE ? '?v=' + MINE : '')); },
     sheet: function (db) { return db.sheet; },
     email: function () { return claims.email || ''; },
     ready: function () {
-      document.title = '工作平台';
+      document.title = FIN ? '財務後台' : '工作平台';
       try { localStorage.setItem('test-own', '1'); } catch (e) { /* 存不了就算了，只是自己開分享網址也會被計次 */ }
       document.querySelector('header').hidden = false;
       var who = document.getElementById('who');
-      who.append(' ', link('登出', function () { google.accounts.id.disableAutoSelect(); location.reload(); }));
+      who.append(' ', link('登出', this.leave));
     }
   };
 })();
@@ -498,9 +509,9 @@ async function openPdf(f, btn) {
 }
 function showAsset(id) {
   var a = DB.asset[id];
-  if (!a) { go({ name: 'search' }); return; }
+  if (!a) { go({ name: HOME }); return; }
   var t = a.targets.filter(function (x) { return x.file.type.indexOf('個人') < 0; })[0] || a.targets[0], p = a.prices[0], held = a.holds.reduce(function (s, h) { return s + Number(h.held || 0); }, 0);
-  main.append(link('回查詢結果', function () { go({ name: 'search' }); }), el('h1', { text: a.title, style: 'margin-bottom:4px' }),
+  main.append(link(FIN ? '回資產負債' : '回查詢結果', function () { go({ name: HOME }); }), el('h1', { text: a.title, style: 'margin-bottom:4px' }),
     el('p', { class: 'sub', text: [a.city + a.town, a.projects.map(function (x) { return x.title; }).join('、'), a.zone, a.use, a.status].filter(Boolean).join('，') }));
   if (t && t.limited) main.append(el('p', { class: 'warn', text: '謄本（' + roc(t.file.date) + '）有查封、假扣押、假處分或預告登記，請打開謄本看。' }));
   if (t && t.area !== '' && a.area !== '' && Math.abs(t.area - a.area) > 0.005) main.append(el('p', { class: 'warn', text: '面積和謄本不同：Access ' + m2(a.area) + ' ㎡，謄本（' + roc(t.file.date) + '）' + m2(t.area) + ' ㎡。可能是分割或合併前的舊謄本。' }));
@@ -903,6 +914,35 @@ function projectMoney(p) {
     fold('費用', fees.length ? fees.length + ' 筆，' + money(spent) : '沒有', function () {
       return fees.length ? pagedTable('fee', ['項目', '>金額', '類別', '備註'], fees, function (f) { return [f.vendor || f.kind, money(f.amount), f.kind, f.note]; }) : el('p', { text: 'Access 沒有這個專案的費用資料。' });
     })];
+}
+
+/* 財務後台的專案：只有錢的部分，其他在工作平台看。 */
+function showMoneyList() {
+  var F = finance(), find = el('input', { type: 'search', placeholder: '找專案', 'aria-label': '找專案', style: 'width:min(360px,100%);min-height:44px;margin-bottom:16px' }), out = el('div', {}), mem = seen();
+  function count(rows, test) { var n = rows.filter(test).length; return n ? n + ' 筆' : ''; }
+  function fill() {
+    var q = find.value.trim(); mem.find = q; out.textContent = '';
+    var some = DB.projects.filter(function (p) { return !q || (p.title + ' ' + p.name).indexOf(q) >= 0; });
+    out.append(some.length ? pagedTable('money' + q, ['專案', '>取得合約', '>抵押設定', '>費用'], some, function (p) {
+      return [link(p.title, function () { go({ name: 'project', id: p.id }); }), count(DB.T['取得合約'], function (c) { return c.project === p.id; }), count(DB.T['抵押設定'], function (s) { return !s.end && s.assets.some(function (a) { return p.assets.indexOf(a) >= 0; }); }), count(DB.T['費用'], function (f) { return f.project === p.id; })];
+    }) : el('p', { text: '找不到這個專案。' }));
+  }
+  find.value = mem.find || ''; find.addEventListener('input', fill); fill();
+  main.append(el('h1', { text: '專案' }), find, out);
+}
+function showMoneyProject(id) {
+  var p = DB.project[id];
+  if (!p) { go({ name: 'projects' }); return; }
+  main.append(link('回專案', function () { go({ name: 'projects' }); }), el('h1', { text: p.title }), el('div', {}, projectMoney(p)));
+}
+/* 財務後台 10 分鐘沒動就清掉畫面、登出。電腦睡著再醒來也算。正在更新資料時不登出。 */
+var IDLE = 10 * 60000;
+function leaveWhenIdle() {
+  var last = Date.now();
+  function check() { if (!busy && Date.now() - last > IDLE) { main.textContent = ''; document.querySelectorAll('dialog, .gate').forEach(function (d) { d.remove(); }); HOST.leave(); return true; } }
+  ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach(function (n) { window.addEventListener(n, function () { if (!check()) last = Date.now(); }, { passive: true, capture: true }); });
+  document.addEventListener('visibilitychange', check); window.addEventListener('focus', check);
+  setInterval(check, 15000);
 }
 
 /* ---------- 對外分享 ---------- */
@@ -2586,11 +2626,13 @@ function projectPlace(p) {
   return card([placeMap(all), fold('位置狀態', hint, detail)]);
 }
 /* ---------- 權限（只有主人看得到，後端也會擋） ---------- */
-var CAN = [['edit', '修改資料', '改專案狀態。上傳謄本要連「一類謄本」一起開，更新 Access 要連「資產負債」一起開'], ['first', '一類謄本', '關掉就看不到第一類，只剩第二類'], ['fin', '資產負債', '借款、抵押設定、買進合約、費用、現金流'], ['todo', '待辦與人脈', '看和修改'],
+var CAN = [['edit', '修改資料', '改專案狀態。上傳謄本要連「一類謄本」一起開，更新 Access 要連「財務後台」一起開'], ['first', '一類謄本', '關掉就看不到第一類，只剩第二類'], ['fin', '財務後台', '另一個網址，看借款、抵押設定、買進合約、費用、現金流'], ['todo', '待辦與人脈', '看和修改'],
   ['build', '建案', '查核、缺失、請款、照片，看和修改'], ['note', '筆記與說明', 'Notion 說明、工作日誌、個人筆記。個人筆記放在「待辦」裡，要連待辦一起開才看得到'], ['price', '開價紀錄', '看、新增、作廢'], ['share', '對外分享', '產生和停用給仲介、銀行的網址，看登入紀錄']];
 /* 各畫面要哪些權限；沒開的選單不出現，網址也進不去。 */
 var GATE = { upload: ['edit', 'first'], update: ['edit', 'fin'], shares: ['share'], finance: ['fin'], loan: ['fin'], todos: ['todo'], building: ['build'], access: ['owner'] };
-function allowed(name) { return (GATE[name] || []).every(function (k) { return DB.can[k]; }); }
+/* 財務的畫面只在財務後台，其他畫面只在工作平台；專案和單筆地號兩邊都有。 */
+var FIN_ONLY = ['finance', 'loan', 'update'], FIN_TOO = ['projects', 'project', 'asset'];
+function allowed(name) { return (FIN ? FIN_ONLY.concat(FIN_TOO).indexOf(name) >= 0 : FIN_ONLY.indexOf(name) < 0) && (GATE[name] || []).every(function (k) { return DB.can[k]; }); }
 function showAccess() {
   var body = el('div', {}, el('p', { role: 'status', text: '讀取中…' })), top = el('div', {}), mem = seen(), working = false;
   var add = el('button', { type: 'button', class: 'go line', text: '加一個人', 'aria-expanded': 'false' });
@@ -3515,8 +3557,9 @@ function showUpdate() {
 
 /* ---------- 切換畫面 ---------- */
 var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, update: showUpdate, access: showAccess };
+if (FIN) { VIEWS.projects = showMoneyList; VIEWS.project = function () { showMoneyProject(view.id); }; }
 function draw() {
-  if (!allowed(view.name)) view = { name: 'search' };
+  if (!allowed(view.name)) view = { name: HOME };
   main.textContent = '';
   VIEWS[view.name]();
   var tab = { asset: 'search', project: 'projects', loan: 'finance' }[view.name] || view.name;
@@ -3532,14 +3575,15 @@ function go(next) {
   view = next; draw();
 }
 document.querySelectorAll('[data-go]').forEach(function (b) { b.addEventListener('click', function () { if (busy) return; SEEN = {}; go({ name: b.dataset.go }); }); });
-HOST.onBack(function (state) { if (!DB || busy) return; view = state && VIEWS[state.name] ? state : { name: 'search' }; draw(); });
+HOST.onBack(function (state) { if (!DB || busy) return; view = state && VIEWS[state.name] ? state : { name: HOME }; draw(); });
 
 server('getData').then(function (data) {
   document.getElementById('who').textContent = '登入者：' + data.name;
   HOST.ready();
   DB = build(data);
   document.querySelectorAll('[data-go]').forEach(function (b) { b.hidden = !allowed(b.dataset.go); });
-  draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); resumeShots();
+  if (FIN && !DB.can.fin) { main.textContent = ''; main.append(el('p', { class: 'warn', text: '這個帳號沒有開放這裡的資料。' })); return; }
+  draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); if (FIN) leaveWhenIdle(); else resumeShots();
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }), el('button', { type: 'button', class: 'go', text: '再試一次', on: { click: function () { location.reload(); } } }));
 });
