@@ -1,14 +1,14 @@
 (function () {
 'use strict';
 if (window.top !== window.self) return;
-document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>財產查詢</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
+document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
 var DB = null, view = { name: 'search' }, query = { q: '', owner: '', kind: '', state: '' }, busy = false;
 var PING = 0.3025;
 
 /* GitHub 版：先用 Google 登入拿到身分憑證，每次呼叫後端都帶上。憑證只放在記憶體，關掉網頁就沒了。 */
 var HOST = (function () {
-  var CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false, cover = document.getElementById('cover'), loading = null;
+  var CFG = window.APP_CONFIG, token = '', claims = {}, waiting = null, started = false, cover = document.getElementById('cover'), home = cover, loading = null;
   // LINE、FB 這類程式裡的瀏覽器，Google 不給登入
   var inside = /\bLine\//i.test(navigator.userAgent) ? 'LINE' : /FBAN|FBAV|FB_IAB|Instagram|MicroMessenger/i.test(navigator.userAgent) ? '這個程式' : '';
 
@@ -70,7 +70,7 @@ var HOST = (function () {
       return new Promise(function (ok) {
         var spot = el('div', { class: 'gbtn' }), front = cover;
         if (front) { front.querySelector('.enter').hidden = true; front.querySelector('.in').append(spot); }
-        var box = front || el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '財產查詢' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot));
+        var box = front || el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '工作平台' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot));
         if (!front) document.body.append(box);
         function done(r) {
           token = r.credential; claims = read(token); step('登入成功');
@@ -89,24 +89,35 @@ var HOST = (function () {
     waiting.catch(function () { waiting = null; });
     return waiting;
   }
-  /* 封面是公開的，只有公司名稱。按了「登入」才載入 Google 登入。 */
+  /* 封面是公開的訪客區：一張圖和聯絡資訊，免登入。按了「員工登入」才載入 Google 登入。 */
   function opened(note) {
     var btn = cover.querySelector('.enter'), msg = cover.querySelector('.note');
     msg.textContent = note || '';
+    btn.hidden = false;
     if (inside) {
-      btn.hidden = true;
-      msg.textContent = inside + '裡面不能登入，請改用手機的 Safari 或 Chrome 打開這個網頁。';
-      msg.after(el('a', { class: 'out', href: location.pathname + '?openExternalBrowser=1', text: '用瀏覽器打開' }));
+      // 訪客照樣看得到圖，要登入才說不行
+      btn.onclick = function () {
+        btn.hidden = true;
+        msg.textContent = inside + '裡面不能登入，請改用手機的 Safari 或 Chrome 打開這個網頁。';
+        msg.after(el('a', { class: 'out', href: location.pathname + '?openExternalBrowser=1', text: '用瀏覽器打開' }));
+      };
       return new Promise(function () { /* 換瀏覽器才能繼續 */ });
     }
-    btn.hidden = false;
     return new Promise(function (ok) {
       btn.onclick = function () {
         btn.disabled = true;
         gsi().then(ok, function (e) { msg.textContent = reason(e); }).then(function () { btn.disabled = false; });
       };
-      if (note) btn.click();
     });
+  }
+  /* 不在名單的人回到訪客區，不會看到後台。要換帳號就再按一次「員工登入」。
+     後端只認 gmail.com，別種信箱不用送出去問，直接當作不在名單。 */
+  function outside() { return (claims.email || '').toLowerCase().split('@')[1] !== 'gmail.com'; }
+  function turnAway() {
+    var who = claims.email || '這個帳號';
+    google.accounts.id.disableAutoSelect(); token = ''; claims = {}; uncover();
+    cover = home; document.body.prepend(home); home.scrollTop = 0; step('不在名單，回到訪客區');
+    return signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次「員工登入」。');
   }
   function uncover() { if (loading) { loading.remove(); loading = null; } }
   /* 全部資料分 6 份同時要，比一次要快很多。收訊不好掉了一份，就再要一次那份。 */
@@ -136,9 +147,10 @@ var HOST = (function () {
   }
   async function call(fn, args) {
     if (!valid()) await signIn(token ? '登入時間到了，請再登入一次。剛才的內容還在。' : '');
+    if (outside()) { await turnAway(); return call(fn, args); }
     var go = fn === 'getData' ? sendAll : send, out = await go(fn, args);
     if (out.login) { token = ''; await signIn('登入已失效，請再登入一次。'); out = await go(fn, args); }
-    if (out.denied) { var who = claims.email; google.accounts.id.disableAutoSelect(); token = ''; await signIn(who + ' 不能使用本系統，請換名單上的帳號。'); return call(fn, args); }
+    if (out.denied) { await turnAway(); return call(fn, args); }
     if (out.error) throw new Error(out.error);
     return out.value;
   }
@@ -151,7 +163,7 @@ var HOST = (function () {
     sheet: function (db) { return db.sheet; },
     email: function () { return claims.email || ''; },
     ready: function () {
-      document.title = '財產查詢';
+      document.title = '工作平台';
       try { localStorage.setItem('test-own', '1'); } catch (e) { /* 存不了就算了，只是自己開分享網址也會被計次 */ }
       document.querySelector('header').hidden = false;
       var who = document.getElementById('who');
