@@ -25,7 +25,7 @@ var HOST = (function () {
      登入後不動；登入過期又回到這頁，而且沒有打到一半的東西，才換。 */
   var MINE = document.documentElement.getAttribute('data-v'), left = false;
   function idle() {
-    if (cover) return !cover.querySelector('.gbtn') && !cover.querySelector('.enter').disabled && !Array.from(cover.querySelectorAll('input, textarea')).some(function (i) { return i.value; });   // 訪客留言打到一半也不換
+    if (cover) return !cover.querySelector('.gbtn') && !cover.querySelector('.enter').disabled && !cover.querySelector('dialog[open]') && !Array.from(cover.querySelectorAll('input, textarea')).some(function (i) { return i.value; });   // 訪客留言打到一半也不換
     return !loading && !valid() && !waiting && !SHOTS.length && !document.querySelector('.job') &&
       !Array.from(document.querySelectorAll('textarea, input:not([type=search])')).some(function (i) { return i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue; });
   }
@@ -117,7 +117,9 @@ var HOST = (function () {
     var who = claims.email || '這個帳號';
     google.accounts.id.disableAutoSelect(); token = ''; claims = {}; uncover();
     cover = home; document.body.prepend(home); home.scrollTop = 0; step('不在名單，回到訪客區');
-    return signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次左上角的標誌。');
+    var again = signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次左上角的標誌。');
+    home.dispatchEvent(new Event('gift'));
+    return again;
   }
   function uncover() { if (loading) { loading.remove(); loading = null; } }
   /* 全部資料分 6 份同時要，比一次要快很多。收訊不好掉了一份，就再要一次那份。 */
@@ -192,6 +194,35 @@ var HOST = (function () {
       }).catch(function () { say('沒有送出去，請檢查網路再按一次。', true); })
       .then(function () { btn.disabled = false; });
   });
+})();
+/*  首頁的小禮物：免登入，打開出現一句祝福語，不送出也不記錄任何東西。
+   名單外的人登入後也會看到同一個（host-github.js 的 turnAway 送出 gift 事件）。 */
+(function () {
+  var box = document.getElementById('gift'), cover = document.getElementById('cover');
+  if (!box || !box.showModal) return;   // 太舊的瀏覽器沒有 dialog，就不顯示按鈕
+  var wishes = JSON.parse(cover.getAttribute('data-wishes')), before = -1, entry = cover.querySelector('.giftbtn');
+  function $(s) { return box.querySelector(s); }
+  function show() {
+    box.classList.remove('open'); $('.wish').textContent = '';
+    $('.giftbox').disabled = false; $('.giftopen').hidden = false; $('.giftsay').hidden = true;
+    if (!box.open) box.showModal();
+    $('.giftopen').focus();
+  }
+  function unwrap() {
+    if (box.classList.contains('open')) return;
+    var n = Math.floor(Math.random() * (wishes.length - (before < 0 ? 0 : 1)));
+    if (before >= 0 && n >= before) n++;   // 不連續出現同一句
+    before = n;
+    $('.wish').textContent = wishes[n]; box.classList.add('open');
+    $('.giftbox').disabled = true; $('.giftopen').hidden = true; $('.giftsay').hidden = false; $('.giftsay').focus();
+  }
+  entry.hidden = false;
+  entry.addEventListener('click', show);
+  cover.addEventListener('gift', show);
+  $('.giftbox').addEventListener('click', unwrap);
+  $('.giftopen').addEventListener('click', unwrap);
+  $('.giftx').addEventListener('click', function () { box.close(); });
+  $('.giftsay').addEventListener('click', function () { box.close(); document.getElementById('ask').scrollIntoView(); });
 })();
 
 function server(fn) {
