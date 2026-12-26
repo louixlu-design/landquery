@@ -193,6 +193,7 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 /* 學習 */
 .learnrow .small span + span { margin-left: 14px; } .learnq { padding: 10px 0; border-top: 1px solid #E6EAE7; white-space: pre-wrap; overflow-wrap: anywhere; } .learnq:first-child { border-top: 0; padding-top: 0; } .learnq > span { display: block; margin-bottom: 2px; font-size: 14px; color: #53605A; }
 body { padding-bottom: 48px; } .testband { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; margin: 0; padding: 6px 16px; background: #7A1F3D; color: #fff; text-align: center; font-size: 15px; }
+.cover.guest { bottom: 34px; --full: calc(100svh - 34px); }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
 .gate > div { width: min(420px, 100%); padding: 28px; background: #fff; border-radius: 8px; }
 .gbtn { min-height: 44px; color-scheme: light; }
@@ -203,19 +204,32 @@ body { padding-bottom: 48px; } .testband { position: fixed; left: 0; right: 0; b
 .cover .out { padding: 14px 32px; border-radius: 6px; background: #fff; color: #1B4A3B; font-weight: 700; text-decoration: none; }
 .enter { min-height: 44px; padding: 0 36px; border: 1px solid rgba(255,255,255,.6); border-radius: 6px; background: none; color: #fff; cursor: pointer; }
 .enter:hover { background: rgba(255,255,255,.12); }
-.cover.guest { display: block; place-items: normal; padding: 0; overflow-y: auto; }
-.guest .gtop { box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 16px; max-width: 760px; margin: 0 auto; padding: 10px 16px; }
-.guest .gtop strong { font-size: 21px; letter-spacing: .08em; }
-.guest .enter { padding: 0 16px; }
-.guest .in { gap: 14px; padding: 14px 16px 18px; }
+.cover { --full: 100svh; } @supports not (height: 100svh) { .cover { --full: 100vh; } }
+.cover.guest { display: block; place-items: normal; padding: 0; overflow-y: auto; scroll-behavior: smooth; }
+/* 第一個畫面：直的螢幕上下留 80px 放標誌和提示；橫的螢幕圖撐滿高度，標誌和提示放兩側 */
+.guest .hero { position: relative; display: grid; place-items: center; height: var(--full); min-height: 300px; overflow: hidden; }
+.guest .back { position: absolute; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); object-fit: cover; filter: blur(24px) brightness(.6); }
+.guest .poster { position: relative; display: block; width: min(100vw, calc(var(--full) - 160px)); height: auto; }
+.guest .enter { position: absolute; top: 12px; left: 12px; z-index: 1; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 12px 0 0; border: 0; border-radius: 28px; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
+.guest .enter img { display: block; border-radius: 50%; } .guest .enter strong { font-size: 20px; letter-spacing: .08em; } .guest .enter[hidden] { display: flex; pointer-events: none; }
+.guest .enter:focus-visible, .guest .down:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.guest .down { position: absolute; bottom: 16px; left: 50%; z-index: 1; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 24px; background: #fff; color: #1B4A3B; font-weight: 700; text-decoration: none; white-space: nowrap; transform: translateX(-50%); }
+.guest .in { position: absolute; top: 76px; left: 12px; z-index: 2; box-sizing: border-box; max-width: calc(100% - 24px); gap: 14px; padding: 16px; border-radius: 8px; background: #1B4A3B; box-shadow: 0 4px 20px rgba(0,0,0,.45); }
 .guest .in:has(.note:empty):not(:has(.gbtn)) { display: none; }
-.guest .poster { display: block; width: min(100%, 760px, max(360px, calc(100vh - 340px))); height: auto; margin: 0 auto; }
+@media (min-aspect-ratio: 3/2) {
+  .guest .hero { min-height: 0; }
+  .guest .poster { width: var(--full); }
+  .guest .enter { flex-direction: column; gap: 4px; padding: 0; border-radius: 12px; } .guest .enter strong { font-size: 16px; letter-spacing: 0; }
+  .guest .in { top: 104px; }
+  .guest .down { right: 12px; left: auto; padding: 0 12px; transform: none; }
+}
+@media (min-aspect-ratio: 3/2) and (min-width: 1100px) { .guest .enter { top: 24px; left: 24px; } .guest .in { top: 116px; left: 24px; } .guest .down { right: 24px; bottom: 24px; padding: 0 22px; } }
+@media (prefers-reduced-motion: reduce) { .cover.guest { scroll-behavior: auto; } }
 .guest .contact { padding: 22px 16px 34px; }
 .guest .contact h2 { margin: 0 0 4px; font-size: 20px; color: inherit; } .guest .contact p { margin: 0; }
 .guest .contact .tel { display: inline-block; min-height: 44px; padding: 6px 12px; color: #fff; font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .guest .contact p span { display: block; margin-top: 10px; font-size: 14px; opacity: .85; }
 .guest .map { display: inline-grid; place-items: center; min-height: 44px; margin-top: 12px; padding: 0 24px; border-radius: 6px; background: #fff; color: #1B4A3B; font-weight: 700; text-decoration: none; }
-.guest .enter { min-width: 48px; min-height: 48px; padding: 0; border: 0; border-radius: 50%; } .guest .enter img { display: block; } .guest .enter[hidden] { display: block; pointer-events: none; } .guest .enter:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .ask { box-sizing: border-box; width: min(100% - 32px, 460px); margin: 0 auto 40px; padding: 20px; border-radius: 8px; background: #fff; color: #1C2521; text-align: left; }
 .ask h2 { margin: 0 0 10px; font-size: 20px; } .ask label { display: block; margin-bottom: 12px; }
 .ask input, .ask textarea { box-sizing: border-box; display: block; width: 100%; min-height: 46px; margin-top: 4px; padding: 10px 12px; border: 1px solid #8A9690; border-radius: 6px; background: #fff; color: #1C2521; font: inherit; font-size: 16px; } .ask textarea { resize: vertical; }

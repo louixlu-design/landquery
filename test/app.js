@@ -89,7 +89,7 @@ var HOST = (function () {
     waiting.catch(function () { waiting = null; });
     return waiting;
   }
-  /* 封面是公開的訪客區：一張圖和聯絡資訊，免登入。按了右上角的標誌才載入 Google 登入。 */
+  /* 封面是公開的訪客區：一張圖和聯絡資訊，免登入。按了左上角的標誌才載入 Google 登入。 */
   function opened(note) {
     var btn = cover.querySelector('.enter'), msg = cover.querySelector('.note');
     msg.textContent = note || '';
@@ -117,7 +117,7 @@ var HOST = (function () {
     var who = claims.email || '這個帳號';
     google.accounts.id.disableAutoSelect(); token = ''; claims = {}; uncover();
     cover = home; document.body.prepend(home); home.scrollTop = 0; step('不在名單，回到訪客區');
-    return signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次右上角的標誌。');
+    return signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次左上角的標誌。');
   }
   function uncover() { if (loading) { loading.remove(); loading = null; } }
   /* 全部資料分 6 份同時要，比一次要快很多。收訊不好掉了一份，就再要一次那份。 */
