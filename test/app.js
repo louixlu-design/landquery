@@ -110,14 +110,15 @@ var HOST = (function () {
       };
     });
   }
-  /* 不在名單的人回到訪客區，不會看到後台。要換帳號就再按一次標誌。
+  /* 不在名單的人回到訪客區，不會看到後台。要換帳號就按「換帳號」或標誌。
      後端只認 gmail.com，別種信箱不用送出去問，直接當作不在名單。 */
   function outside() { return (claims.email || '').toLowerCase().split('@')[1] !== 'gmail.com'; }
   function turnAway() {
-    var who = claims.email || '這個帳號';
     google.accounts.id.disableAutoSelect(); token = ''; claims = {}; uncover();
     cover = home; document.body.prepend(home); home.scrollTop = 0; step('不在名單，回到訪客區');
-    var again = signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次左上角的標誌。');
+    // 對訪客只說歡迎，不提名單、不顯示信箱；登錯帳號的人可以按旁邊的小字換
+    var again = signIn('歡迎你來！有想問的，往下拉留言給我們。');
+    home.querySelector('.note').append(el('button', { type: 'button', class: 'swap', text: '換帳號', on: { click: function (e) { e.target.remove(); home.querySelector('.enter').click(); } } }));
     home.dispatchEvent(new Event('gift'));
     return again;
   }
@@ -218,7 +219,7 @@ var HOST = (function () {
   }
   entry.hidden = false;
   entry.addEventListener('click', show);
-  cover.addEventListener('gift', show);
+  cover.addEventListener('gift', function () { $('.gifthint').textContent = '歡迎你來，送你一份小禮物'; show(); });
   $('.giftbox').addEventListener('click', unwrap);
   $('.giftopen').addEventListener('click', unwrap);
   $('.giftx').addEventListener('click', function () { box.close(); });
