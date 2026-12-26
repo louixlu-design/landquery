@@ -1556,7 +1556,7 @@ var CHECK_ORDER = { '有缺失': 0, '待查': 1, '未到': 2, '已確認': 3, '�
 function readCols(cols) { return function (row) { var o = { stamp: row.join('|') }; cols.forEach(function (c, i) { o[c] = String(row[i]); }); return o; }; }
 var readCheck = readCols(CHECK_COLS), readFault = readCols(FAULT_COLS), readPay = readCols(PAY_COLS);
 function readBuilding(b) {
-  return { checks: b.checks.rows.map(readCheck), faults: b.faults.rows.map(readFault), pays: b.pays.rows.map(readPay), docs: b.docs || {}, soon: b.soon || {}, error: b.checks.error || b.faults.error || b.pays.error || '' };
+  return { checks: b.checks.rows.map(readCheck), faults: b.faults.rows.map(readFault), pays: b.pays.rows.map(readPay), docs: b.docs || {}, soon: b.soon || {}, work: b.work || {}, error: b.checks.error || b.faults.error || b.pays.error || '' };
 }
 /* 後端回傳有變的列，直接改在原本那筆上，已經打開的那一項才會拿到新的內容。 */
 function putBuild(out) {
@@ -2145,7 +2145,7 @@ function showBuilding() {
   var p = DB.project[Number(pid)], name = p ? p.title.replace(/^\d+ /, '') : '建案', body = el('div', { class: 'todobody' }), top = el('div', {});
   if (B.error || !pid) { main.append(el('h1', { text: '建案' }), el('p', { class: 'warn', text: B.error ? '建案讀不出來：' + B.error : '還沒有建案資料。' })); return; }
   var checks = B.checks.filter(function (c) { return c.pid === pid; }), faults = B.faults.filter(function (f) { return f.pid === pid; }), pays = B.pays.filter(function (x) { return x.pid === pid && x.state === '未到'; }), docs = B.docs[pid] || [], notes = DB.notes.filter(function (n) { return n.on === '建案' && n.pids.indexOf(pid) >= 0; });
-  var g = sortBuild(checks, faults), six = firstSix(checks, faults, pays), plans = planLists(checks), home = buildHome(pid), where = view.tab || 'six', names = { six: '先處理', all: '全部', extra: '追加', plan: '排程', pub: FLAT_PUB, none: FLAT_NONE, pay: '請款', doc: '合約文件', loose: '未分類照片', note: 'Notion 說明' };
+  var g = sortBuild(checks, faults), six = firstSix(checks, faults, pays), plans = planLists(checks), home = buildHome(pid), where = view.tab || 'six', names = { six: '先處理', all: '全部', chart: '進度圖', extra: '追加', plan: '排程', pub: FLAT_PUB, none: FLAT_NONE, pay: '請款', doc: '合約文件', loose: '未分類照片', note: 'Notion 說明' };
   var title = /^s:/.test(where) ? where.slice(2) : /^u:/.test(where) ? where.slice(2) + ' 戶' : names[where];
   var add = el('button', { type: 'button', class: 'go', text: '新增／追加', 'aria-expanded': 'false' });
   add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on) { top.append(checkForm({ pid: pid, stage: /^s:/.test(where) ? title : '', side: /^u:/.test(where) ? where.slice(2) : '', pub: where === 'pub', close: function () { add.click(); } })); top.querySelector('input').focus(); } });
@@ -2160,7 +2160,7 @@ function showBuilding() {
     }
     var stages = drawer('stages', '施工階段', g.order.length, /^s:/.test(where), 'stages', g.order.map(function (s) { return item('s:' + s, s, left(g.stages[s])); }));
     stages[0].className = 'others phone';
-    var nav = el('div', { class: 'side', role: 'group', 'aria-label': '看哪一個' }, item('six', names.six, six.length), item('all', names.all, left(g.all)), item('extra', names.extra, left(g.extra)), item('plan', names.plan, plans.soon.length + plans.then.length), el('hr'), el('p', { class: 'sidehead', text: '戶別' }),
+    var nav = el('div', { class: 'side', role: 'group', 'aria-label': '看哪一個' }, item('six', names.six, six.length), item('all', names.all, left(g.all)), typeof showChart === 'function' ? item('chart', names.chart) : '', item('extra', names.extra, left(g.extra)), item('plan', names.plan, plans.soon.length + plans.then.length), el('hr'), el('p', { class: 'sidehead', text: '戶別' }),
       g.sides.map(function (s) { return item('u:' + s, s + ' 戶', left(g.flats[s])); }), item('pub', FLAT_PUB, left(g.pub)), item('none', FLAT_NONE, left(g.flats[FLAT_NONE])), el('hr'), el('p', { class: 'sidehead desk', text: '施工階段' }), stages, el('hr'),
       item('pay', names.pay, pays.length), drawer('files', '文件和照片', 3, ['doc', 'loose', 'note'].indexOf(where) >= 0, null, [item('doc', names.doc, docs.length), item('loose', names.loose), item('note', names.note, notes.length)]));
     var pick = el('button', { type: 'button', class: 'sidepick', 'aria-expanded': 'false', on: { click: function () { var on = nav.classList.toggle('on'); pick.setAttribute('aria-expanded', String(on)); } } }, el('b', { text: title }));
@@ -2175,6 +2175,7 @@ function showBuilding() {
     body.append(goneFold(checks.filter(isGone), home));
     return;
   }
+  if (where === 'chart' && typeof showChart === 'function') { showChart(body, pid, checks, g.order, plans, home); return; }
   if (where === 'plan') {
     // 還沒選過就開有東西的那一格
     var tab = home.plan || ['soon', 'then', 'none'].filter(function (k) { return plans[k].length; })[0] || 'soon', list = plans[tab];
@@ -2635,6 +2636,167 @@ function projectMap(p) {
   }
   load();
   return box;
+}
+/* ---------- 建案進度圖：階段進度條、甘特圖 ----------
+   都從查核項目現在的狀態算，改完重畫就對。過去的施作紀錄在後台的 BUILD_WORK，沒有的建案就只有確認日期和預計施作。 */
+var CHART_KIND = { ok: ['✓', '已確認'], rec: ['↻', '有施作紀錄，待複查'], bad: ['✕', '有缺失'], none: ['?', '沒找到紀錄，要問'], todo: ['○', '還沒做完'], no: ['–', '決定不做'] };
+var CHART_ORDER = Object.keys(CHART_KIND), CHART_LIST = ['bad', 'none', 'todo', 'rec', 'ok', 'no'], CHART_LATE = '過了還沒確認', NO_STAGE = '還沒分階段';
+/* 「待查」分兩種：後台清單有列的、整理以後又拍了照片的、缺失都改好的，算有施作紀錄。不看文字猜。
+   自己加的是新的事，和排程「還沒填」一樣算還沒做。 */
+function chartKind(c, seed) {
+  if (isGone(c)) return 'no';
+  if (c.state === '已確認') return 'ok';
+  if (c.state === '有缺失') return 'bad';
+  if (c.state === '未到') return 'todo';
+  return (seed.record || []).indexOf(c.id) >= 0 || photoIds(c.photo).length > ((seed.photos || {})[c.id] || 0) || (faultsOf(c.id).length && !openBad(c).length) ? 'rec' : c.kind === '自己加的' ? 'todo' : 'none';
+}
+function chartIcon(k, title) { return el('span', { class: 'ci ' + k, 'aria-hidden': 'true', title: title || null, text: CHART_KIND[k][0] }); }
+function showChart(body, pid, checks, order, plans, home) {
+  var seed = DB.building.work[pid] || {}, now = home.chart || 'bar', box = el('div', { class: 'chart' });
+  var stages = order.concat((seed.work || []).map(function (w) { return w[0]; })).filter(function (s, i, a) { return s !== NO_STAGE && a.indexOf(s) === i; }).concat(order.indexOf(NO_STAGE) >= 0 ? NO_STAGE : []);
+  body.append(pickBar('picks', '看哪一張圖', [['bar', '階段進度條'], ['gantt', '甘特圖']], now, function (k) { if (busy) return; home.chart = k; CHECK_ASK = null; draw(); }), box);
+  (now === 'gantt' ? ganttChart : barChart)(box, { pid: pid, seed: seed, checks: checks, stages: stages, plans: plans, home: home });
+}
+/* 一個階段一列，點了在原地展開，一次一個。parts：階段名稱以外的格子；more：展開的內容。 */
+function chartRows(d, key, parts, more) {
+  var list = el('div', { class: 'cstages' }), opened = null;
+  d.stages.forEach(function (s) {
+    var inner = el('div', { class: 'cmore', hidden: true });
+    var btn = el('button', { type: 'button', class: 'chead', 'aria-expanded': 'false', on: { click: function () {
+      var top = btn.getBoundingClientRect().top, on = inner.hidden;
+      if (opened) opened(false);
+      if (on) open(true);
+      d.home[key] = on ? s : '';
+      window.scrollBy(0, btn.getBoundingClientRect().top - top);   // 上面的收起來，按的這列不要跑掉
+    } } }, el('b', { text: s }), parts(s));
+    function open(on) { inner.textContent = ''; inner.hidden = !on; btn.setAttribute('aria-expanded', String(on)); opened = on ? open : null; if (on) inner.append(more(s)); }
+    list.append(el('div', { class: 'cstage' }, btn, inner));
+    if (d.home[key] === s) open(true);
+  });
+  return list;
+}
+/* 先列 6 項，其餘按了才看。 */
+function chartItems(items, row) {
+  var box = el('div', { class: 'citems' }, items.slice(0, PAGE).map(row)), rest = items.slice(PAGE);
+  if (!rest.length) return box;
+  var btn = el('button', { type: 'button', class: 'go line', text: '看其餘 ' + rest.length + ' 項', on: { click: function () { btn.remove(); rest.forEach(function (x) { box.append(row(x)); }); box.children[PAGE].querySelector('button, b').focus(); } } });
+  return el('div', {}, box, btn);
+}
+/* 開那一項原本的明細。取消的收在它那個階段最下面。 */
+function chartOpen(c) {
+  if (busy) return;
+  if (!isGone(c)) { openCheck(c); return; }
+  var at = 's:' + c.stage, gone = DB.building.checks.filter(function (x) { return x.pid === c.pid && x.stage === c.stage && isGone(x); });
+  buildHome(c.pid).gone = true; SEEN[['building', c.pid, at].join('|')] = { open: null, card: '', shown: { gone: Math.floor(gone.indexOf(c) / PAGE) + 1 } };
+  go({ name: 'building', id: c.pid, tab: at });
+  var g = main.querySelector('.gone'); if (g) g.scrollIntoView({ block: 'center' });
+}
+
+/* ---------- 階段進度條：一格一項 ---------- */
+function barChart(box, d) {
+  var all = d.checks.map(function (c) { return { c: c, k: chartKind(c, d.seed) }; });
+  function of(s, by) { return all.filter(function (x) { return x.c.stage === s; }).sort(function (a, b) { return by.indexOf(a.k) - by.indexOf(b.k); }); }
+  function count(list, k) { return list.filter(function (x) { return x.k === k; }).length; }
+  // 標題：還沒做完的比例最高的階段。還沒分階段的不比
+  var top = null;
+  d.stages.forEach(function (s) {
+    var list = of(s, CHART_ORDER), n = list.length - count(list, 'no'), t = count(list, 'todo');
+    if (s !== NO_STAGE && t && (!top || t / n > top.t / top.n || (t / n === top.t / top.n && t > top.t))) top = { s: s, n: n, t: t };
+  });
+  /* 右邊的字：缺失、過了的、未到的，最多兩件；都沒有才寫沒找到紀錄的。 */
+  function words(s) {
+    var list = of(s, CHART_ORDER), out = [], bad = 0, live = list.filter(function (x) { return x.k !== 'no'; });
+    live.forEach(function (x) { bad += openBad(x.c).length; });
+    var late = live.filter(function (x) { return planState(x.c) === 'late'; }).length, todo = live.filter(function (x) { return x.k === 'todo' && planState(x.c) !== 'late'; });
+    if (bad) out.push(bad + ' 處缺失沒改好');
+    if (late) out.push(late + ' 項' + CHART_LATE);
+    if (todo.length) out.push('還沒做完：' + todo.slice(0, 2).map(function (x) { return x.c.name; }).join('、') + (todo.length > 2 ? ' 等 ' + todo.length + ' 項' : ''));
+    if (!out.length && count(list, 'none')) out.push(count(list, 'none') + ' 項沒找到紀錄');
+    if (!out.length && count(list, 'rec')) out.push(count(list, 'rec') + ' 項待複查');
+    return out.length ? out.slice(0, 2).join('；') : live.length ? '都確認了' : list.length ? '都決定不做' : '沒有查核項目';
+  }
+  box.append(el('h2', { text: top ? top.s + '：' + top.n + ' 項有 ' + top.t + ' 項還沒做完' : '沒有還沒做完的項目' }), el('p', { class: 'small', text: '一格是一個查核項目。點階段看每一項。' }),
+    el('ul', { class: 'ckeys' }, CHART_ORDER.map(function (k) { return el('li', {}, chartIcon(k), CHART_KIND[k][1] + ' ', el('b', { text: String(count(all, k)) })); })),
+    chartRows(d, 'chartBar', function (s) {
+      var list = of(s, CHART_ORDER), say = CHART_ORDER.filter(function (k) { return count(list, k); }).map(function (k) { return CHART_KIND[k][1] + ' ' + count(list, k); }).join('、');
+      return [el('span', { class: 'cells', role: 'img', 'aria-label': say || '沒有項目' }, list.map(function (x) { return chartIcon(x.k, x.c.name + '：' + CHART_KIND[x.k][1]); })), el('span', { class: 'cwords', text: words(s) })];
+    }, function (s) {
+      return chartItems(of(s, CHART_LIST), function (x) {
+        var n = openBad(x.c).length, p = planState(x.c) && planOf(x.c.plan), note = noteOf(x.c);
+        return el('div', { class: 'citem' }, chartIcon(x.k), el('div', {}, link(x.c.name, function () { chartOpen(x.c); }), el('p', { class: 'small', text: [CHART_KIND[x.k][1], x.k === 'bad' && n ? n + ' 處沒改好' : '', p ? '預計 ' + p.text + (planState(x.c) === 'late' ? '，' + CHART_LATE : '') : ''].filter(Boolean).join('　') }), note ? el('p', { class: 'small cnote', text: note }) : ''));
+      });
+    }),
+    el('p', { class: 'small cfoot', text: '格子數是項目數，不是工程量，所以不換算成百分比。沒找到紀錄不等於現場沒做。' }));
+}
+
+/* ---------- 甘特圖 ---------- */
+function dayNo(d) { var a = d.split('-').map(Number); return Date.UTC(a[0], a[1] - 1, a[2]) / 864e5; }
+function monthNo(d) { return Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7)) - 1; }
+function monthDay(n) { return Math.floor(n / 12) + '-' + ('0' + (n % 12 + 1)).slice(-2) + '-01'; }
+/* 一個階段的每一條：施作紀錄 work、確認日期 dot、預計施作 plan。照開始的日期排。 */
+function ganttOf(s, d, today) {
+  var from = d.seed.asOf || '', out = [], drawn = {};
+  (d.seed.work || []).filter(function (w) { return w[0] === s; }).forEach(function (w) {
+    var c = w[6] ? d.checks.filter(function (x) { return x.id === w[6]; })[0] : null, end = w[3], going = false;
+    if (!end) {
+      // 還在做：畫到今天；對應的項目確認了就畫到那天，取消了就畫到取消那天
+      var cut = c && isGone(c) ? cutsOf(c).filter(function (x) { return !x.part && !x.back; }).pop() : null;
+      end = c && c.state === '已確認' && c.date ? c.date : cut ? cut.date : ''; going = !end; end = end || today;
+      if (c && c.state === '已確認') drawn[c.id] = true;
+    }
+    if (end < w[2]) end = w[2];
+    out.push({ how: w[4] ? 'told' : 'work', name: w[1], from: w[2], to: end, going: going, text: going || !w[3] ? '' : w[5] });
+  });
+  d.checks.filter(function (c) { return c.stage === s; }).forEach(function (c) {
+    if (c.state === '已確認' && !isGone(c)) { if (/^\d{4}-\d\d-\d\d$/.test(c.date) && c.date >= from && !drawn[c.id]) out.push({ how: 'dot', name: c.name, from: c.date, to: c.date, c: c }); return; }
+    var state = planState(c), p = state && planOf(c.plan);
+    if (p) out.push({ how: state === 'late' ? 'late' : 'plan', name: c.name, from: p.from, to: p.to, c: c, plan: p.text });
+  });
+  return out.sort(function (a, b) { return a.from < b.from ? -1 : a.from > b.from ? 1 : 0; });
+}
+function ganttText(x) {
+  if (x.plan) return '預計 ' + x.plan + (x.how === 'late' ? '，' + CHART_LATE : '');
+  if (x.how === 'dot') return shortDate(x.from) + ' 確認做到';
+  if (x.going) return shortDate(x.from) + ' 起，進行中';
+  return x.text || shortDate(x.from) + (x.to === x.from ? '' : '～' + shortDate(x.to));
+}
+function ganttChart(box, d) {
+  var today = iso(new Date()), rows = {}, all = [];
+  d.stages.forEach(function (s) { rows[s] = ganttOf(s, d, today); all = all.concat(rows[s]); });
+  var first = all.reduce(function (m, x) { return x.from < m ? x.from : m; }, today), last = all.reduce(function (m, x) { return x.to > m ? x.to : m; }, d.seed.finish > today ? d.seed.finish : today);
+  var m0 = monthNo(first), m1 = monthNo(last) + 1, a = dayNo(monthDay(m0)), z = dayNo(monthDay(m1));
+  function at(day) { return (day - a) / (z - a) * 100; }
+  function line(cls, x) { return el('u', { class: cls, style: 'left:' + x + '%' }); }
+  // 月份：最多約 8 格；字太近的不寫，手機再少寫一些
+  var step = [1, 2, 3, 6, 12, 24, 36].filter(function (n) { return (m1 - m0) / n <= 8; })[0] || 60, ticks = [], wide = -99, slim = -99, nowAt = at(dayNo(today)), dueAt = d.seed.finish ? at(dayNo(d.seed.finish)) : -1;
+  for (var m = m0; m < m1; m++) if (m === m0 || m % step === 0) {
+    var x = at(dayNo(monthDay(m))), t = { x: x, text: m === m0 || m % 12 === 0 ? Math.floor(m / 12) + '/' + (m % 12 + 1) : m % 12 + 1 + ' 月', wide: x - wide >= 9 && x < 92, slim: x - slim >= 24 && x < 80 };
+    if (t.wide) wide = x; if (t.slim) slim = x; ticks.push(t);
+  }
+  function mark(cls, x, text) { return el('span', { class: 'cmark ' + cls, style: x > 50 ? 'right:' + (100 - x) + '%' : 'left:' + x + '%', text: text }); }
+  function track(list) {
+    return el('span', { class: 'ctrack' }, ticks.map(function (t) { return line('', t.x); }), line('now', nowAt), d.seed.finish ? line('due', dueAt) : '',
+      list.map(function (x) { var l = at(dayNo(x.from)); return el('i', { class: x.how, title: x.name + '　' + ganttText(x), style: 'left:' + l + '%' + (x.how === 'dot' ? '' : ';width:max(8px,' + (at(dayNo(x.to) + 1) - l) + '%)') }); }));
+  }
+  /* 右邊：最近的預計日期，過了的先；沒有就寫最後一筆紀錄。 */
+  function words(s) {
+    var plan = d.plans.soon.concat(d.plans.then).filter(function (c) { return c.stage === s; })[0];
+    if (plan) return el('span', { class: 'cwords' + (planState(plan) === 'late' ? ' over' : ''), text: planOf(plan.plan).text + ' ' + plan.name + (planState(plan) === 'late' ? '，' + CHART_LATE : '') });
+    var end = rows[s].reduce(function (m, x) { return !m || x.to >= m.to ? x : m; }, null);
+    return el('span', { class: 'cwords', text: !end ? '還沒有日期' : end.going ? shortDate(end.from) + ' 起' + end.name : shortDate(end.to) + ' ' + end.name });
+  }
+  var going = all.filter(function (x) { return x.going; }), next = d.plans.soon.concat(d.plans.then).filter(function (c) { return planState(c) !== 'late'; })[0], late = all.filter(function (x) { return x.how === 'late'; }).length;
+  var title = [going.length ? '進行中：' + going.slice(0, 2).map(function (x) { return x.name; }).join('、') + (going.length > 2 ? ' 等 ' + going.length + ' 項' : '') : '', next ? '下一個：' + planOf(next.plan).text + ' ' + next.name : ''].filter(Boolean).join('　') || (all.length ? '沒有進行中或排好時間的' : '還沒有日期可以畫');
+  function key(how, text) { return el('li', {}, el('i', { class: how }), text); }
+  var none = d.plans.none, empty = fold('還沒填時間 ' + none.length + ' 項', '', function () { return none.length ? paged(none, 'chartnone', planLine, 'cards2') : el('p', { text: '還沒施作的都填了時間。' }); }, { free: true, open: !!d.home.chartNone });
+  empty.addEventListener('toggle', function () { d.home.chartNone = empty.open; });
+  box.append(el('h2', { text: title }), el('p', { class: 'small', text: '每條從第一筆畫到最後一筆紀錄，中間不代表天天施工。點階段看細項。' }),
+    el('ul', { class: 'ckeys' }, key('work', '有施作紀錄'), key('told', '只有預告或回報'), key('dot', '確認做到'), key('plan', '預計施作'), late ? key('late', '預計的' + CHART_LATE) : ''),
+    el('div', { class: 'cgantt' }, el('div', { class: 'caxis', 'aria-hidden': 'true' }, el('span', {}), el('span', { class: 'ctrack' }, d.seed.finish ? mark('due', dueAt, '預定完工 ' + d.seed.finish.replace(/-0?/g, '/')) : '', mark('now', nowAt, '今天 ' + Number(today.slice(5, 7)) + '/' + Number(today.slice(8))), ticks.map(function (t) { return el('span', { class: 'cmonth' + (t.wide ? '' : ' nowide') + (t.slim ? '' : ' noslim'), style: 'left:' + t.x + '%', text: t.text }); }))),
+      chartRows(d, 'chartGantt', function (s) { return [track(rows[s]), words(s)]; }, function (s) {
+        return rows[s].length ? chartItems(rows[s], function (x) { return el('div', { class: 'cbar' }, x.c ? link(x.name, function () { chartOpen(x.c); }) : el('b', { text: x.name, tabindex: '-1' }), track([x]), el('span', { class: 'cwords' + (x.how === 'late' ? ' over' : ''), text: ganttText(x) })); }) : el('p', { class: 'small', text: '沒有施作紀錄，也還沒填預計施作。' });
+      })),
+    el('div', { class: 'gone' }, empty), d.seed.limit ? el('p', { class: 'small cfoot', text: d.seed.limit }) : '');
 }
 /* ---------- 學習：只看，不能改。打開才讀，登入時不讀 ---------- */
 CAN.push(['learn', '學習', '看作答、批改和常犯的錯，不能改']); GATE.learn = ['learn'];
