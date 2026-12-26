@@ -271,3 +271,4 @@ body { padding-bottom: 48px; } .testband { position: fixed; left: 0; right: 0; b
 @keyframes giftnod { 0%, 70%, 100% { transform: none; } 76%, 88% { transform: rotate(-2.5deg); } 82%, 94% { transform: rotate(2.5deg); } }
 @keyframes giftlid { 0% { opacity: 1; transform: none; } 60% { opacity: 1; } 100% { opacity: 0; transform: translate(60px, -90px) rotate(48deg); } }
 @keyframes giftleaf { 0% { opacity: 0; transform: none; } 10%, 80% { opacity: .9; } 100% { opacity: 0; transform: translate(40px, 105vh) rotate(420deg); } }
+.guest .note { text-wrap: balance; }
