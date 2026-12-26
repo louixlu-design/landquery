@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window.self) return;
-document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
+document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="guests" hidden>留言</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
 var DB = null, view = { name: 'search' }, query = { q: '', owner: '', kind: '', state: '' }, busy = false;
 var PING = 0.3025;
@@ -25,7 +25,7 @@ var HOST = (function () {
      登入後不動；登入過期又回到這頁，而且沒有打到一半的東西，才換。 */
   var MINE = document.documentElement.getAttribute('data-v'), left = false;
   function idle() {
-    if (cover) return !cover.querySelector('.gbtn') && !cover.querySelector('.enter').disabled;
+    if (cover) return !cover.querySelector('.gbtn') && !cover.querySelector('.enter').disabled && !Array.from(cover.querySelectorAll('input, textarea')).some(function (i) { return i.value; });   // 訪客留言打到一半也不換
     return !loading && !valid() && !waiting && !SHOTS.length && !document.querySelector('.job') &&
       !Array.from(document.querySelectorAll('textarea, input:not([type=search])')).some(function (i) { return i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue; });
   }
@@ -89,7 +89,7 @@ var HOST = (function () {
     waiting.catch(function () { waiting = null; });
     return waiting;
   }
-  /* 封面是公開的訪客區：一張圖和聯絡資訊，免登入。按了「員工登入」才載入 Google 登入。 */
+  /* 封面是公開的訪客區：一張圖和聯絡資訊，免登入。按了右上角的標誌才載入 Google 登入。 */
   function opened(note) {
     var btn = cover.querySelector('.enter'), msg = cover.querySelector('.note');
     msg.textContent = note || '';
@@ -110,14 +110,14 @@ var HOST = (function () {
       };
     });
   }
-  /* 不在名單的人回到訪客區，不會看到後台。要換帳號就再按一次「員工登入」。
+  /* 不在名單的人回到訪客區，不會看到後台。要換帳號就再按一次標誌。
      後端只認 gmail.com，別種信箱不用送出去問，直接當作不在名單。 */
   function outside() { return (claims.email || '').toLowerCase().split('@')[1] !== 'gmail.com'; }
   function turnAway() {
     var who = claims.email || '這個帳號';
     google.accounts.id.disableAutoSelect(); token = ''; claims = {}; uncover();
     cover = home; document.body.prepend(home); home.scrollTop = 0; step('不在名單，回到訪客區');
-    return signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次「員工登入」。');
+    return signIn(who + ' 沒有開通，不能進後台。要換帳號，請再按一次右上角的標誌。');
   }
   function uncover() { if (loading) { loading.remove(); loading = null; } }
   /* 全部資料分 6 份同時要，比一次要快很多。收訊不好掉了一份，就再要一次那份。 */
@@ -170,6 +170,28 @@ var HOST = (function () {
       who.append(' ', link('登出', function () { google.accounts.id.disableAutoSelect(); location.reload(); }));
     }
   };
+})();
+/*  首頁的留言表單。免登入，只送出這一筆，看不到別人的留言。 */
+(function () {
+  var form = document.getElementById('ask');
+  if (!form) return;
+  var btn = form.querySelector('[type=submit]'), msg = form.querySelector('.askmsg'), id = '';
+  function newId() { return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+  function say(text, bad) { msg.textContent = text; msg.className = 'askmsg' + (bad ? ' bad' : ''); }
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (btn.disabled) return;
+    var f = form.elements;
+    id = id || newId();   // 沒送成功再按一次，用同一個號碼，後端不會記成兩筆
+    btn.disabled = true; say('送出中…');
+    fetch(window.APP_CONFIG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ guest: { id: id, name: f.who.value, phone: f.phone.value, ask: f.ask.value, web: f.web.value } }) })
+      .then(function (r) { return r.json(); }).then(function (out) {
+        if (!out.value || !out.value.ok) { say(out.value && out.value.say || '沒有送出去，請直接打電話給我們。', true); return; }
+        id = ''; form.reset(); say('收到了，謝謝你。我們會打電話跟你聯絡。');
+      }).catch(function () { say('沒有送出去，請檢查網路再按一次。', true); })
+      .then(function () { btn.disabled = false; });
+  });
 })();
 
 function server(fn) {
@@ -2880,6 +2902,43 @@ function showLearn() {
   var some = now === 'again' ? again : list;
   body.append(some.length ? cards(now, some, record) : el('p', { text: '沒有要再考的。' }));
 }
+/* ---------- 訪客留言 ---------- */
+GATE.guests = ['todo'];
+var GUESTS = null, GUEST_BAD = '', GUEST_ASK = null;
+var GUEST_COLS = ['id', 'at', 'name', 'phone', 'ask', 'state', 'by', 'doneAt'];
+function takeGuests(out) {
+  GUESTS = { error: out.error || '', list: out.rows.map(function (r) { var o = {}; GUEST_COLS.forEach(function (c, i) { o[c] = r[i]; }); return o; }) };
+  GUEST_BAD = '';
+  var n = GUESTS.list.filter(function (x) { return x.state !== '已處理'; }).length, b = document.querySelector('[data-go=guests]');
+  b.textContent = '留言'; if (n) b.append(' ', el('span', { class: 'newcount', text: String(n) }));
+}
+function loadGuests() {
+  if (GUEST_ASK) return;
+  function again() { GUEST_ASK = null; if (view.name === 'guests') { view.scroll = window.scrollY; draw(); } }
+  GUEST_ASK = server('listGuests').then(function (out) { takeGuests(out); again(); }).catch(function (e) { GUEST_BAD = reason(e); again(); });
+}
+function showGuests() {
+  var home = SEEN['guests||'] = SEEN['guests||'] || { open: null, shown: {} };
+  main.append(el('h1', { text: '訪客留言' }));
+  if (!home.read) { home.read = true; loadGuests(); }
+  if (GUEST_BAD) main.append(el('p', { class: 'warn', role: 'alert', text: '留言讀不出來：' + GUEST_BAD }), el('button', { type: 'button', class: 'go line', text: '再讀一次', on: { click: function () { GUEST_BAD = ''; loadGuests(); draw(); } } }));
+  if (!GUESTS) { if (!GUEST_BAD) main.append(el('p', { role: 'status', text: '讀取中…' })); return; }
+  if (GUESTS.error) { main.append(el('p', { class: 'warn', text: '留言讀不出來：' + GUESTS.error })); return; }
+  var fresh = GUESTS.list.filter(function (x) { return x.state !== '已處理'; }), done = GUESTS.list.filter(function (x) { return x.state === '已處理'; }), now = home.tab || 'new', some = now === 'new' ? fresh : done;
+  main.append(pickBar('picks three', '要看哪一種', [['new', '新留言', fresh.length], ['done', '已處理', done.length]], now, function (k) { home.tab = k; seen().shown = {}; seen().card = ''; draw(); }));
+  main.append(some.length ? cards(now, some, function (x) {
+    var when = roc(x.at.slice(0, 10)) + ' ' + x.at.slice(11, 16);
+    return card(x.id, el('b', { text: x.name }), oneLine([when, x.ask.replace(/\s+/g, ' ').slice(0, 40)]), function () {
+      var msg = el('p', { class: 'warn', role: 'alert', hidden: true }), to = x.state !== '已處理';
+      var btn = el('button', { type: 'button', class: to ? 'go' : 'go line', text: to ? '處理好了' : '改回新留言', on: { click: function () {
+        if (busy) return;
+        busy = true; btn.disabled = true; msg.hidden = true;
+        server('markGuest', x.id, to).then(function (out) { busy = false; takeGuests(out); draw(); }, function (e) { busy = false; btn.disabled = false; msg.hidden = false; msg.textContent = '沒有存成功：' + reason(e); });
+      } } });
+      return [el('p', {}, '電話 ', el('a', { href: 'tel:' + x.phone.replace(/[^0-9+#]/g, '').replace('#', ','), text: x.phone })), el('p', { class: 'guestask', text: x.ask || '沒有寫想問的事。' }), x.by ? el('p', { class: 'small', text: x.by + ' 在 ' + x.doneAt + ' 處理' }) : '', msg, el('div', { class: 'actions' }, btn)];
+    }, {});
+  }) : el('p', { text: now === 'new' ? '沒有新留言。' : '還沒有處理過的留言。' }));
+}
 
 /* ---------- 上傳謄本 ---------- */
 var PDF = (function () {
@@ -3423,7 +3482,7 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, learn: showLearn, loan: function () { showLoan(view.id); }, update: showUpdate, access: showAccess };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, update: showUpdate, access: showAccess };
 function draw() {
   if (!allowed(view.name)) view = { name: 'search' };
   main.textContent = '';
@@ -3448,7 +3507,7 @@ server('getData').then(function (data) {
   HOST.ready();
   DB = build(data);
   document.querySelectorAll('[data-go]').forEach(function (b) { b.hidden = !allowed(b.dataset.go); });
-  draw(); mark('資料讀完'); resumeShots();
+  draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); resumeShots();
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }), el('button', { type: 'button', class: 'go', text: '再試一次', on: { click: function () { location.reload(); } } }));
 });
