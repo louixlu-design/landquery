@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window.self) return;
-document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>財產查詢</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
+document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>財產查詢</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">資產負債</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
 var DB = null, view = { name: 'search' }, query = { q: '', owner: '', kind: '', state: '' }, busy = false;
 var PING = 0.3025;
@@ -1565,16 +1565,19 @@ function putBuild(out) {
   });
   (out.gone || []).forEach(function (id) { ['checks', 'faults'].forEach(function (k) { DB.building[k] = DB.building[k].filter(function (x) { return x.id !== id; }); }); });
 }
-/* ---------- 剛才做了什麼：上面一條，可以一鍵復原。留最近 5 筆，重新整理就清掉 ---------- */
-var PAST = [], PAST_OPEN = false;
-function remember(what, name, out, back, shot) {
+/* ---------- 剛才做了什麼：上面一條，可以一鍵復原。留最近 5 筆，重新整理就清掉 ----------
+   PAST 是還沒退的（新的在前），UNDONE 是退掉的（最近退的在前）。復原只往前退；取消復原照反的順序放回去；有新的修改 UNDONE 就清掉。
+   LAST 是上面那條現在寫的：did 剛做完、undid 剛復原、redid 剛放回去。 */
+var PAST = [], UNDONE = [], LAST = null, PAST_NO = 0, PAST_OPEN = false;
+function remember(what, name, out, shot) {
   if (!out.undo || !out.undo.length) return;
+  UNDONE = [];
   // 同一項連拍的算一筆
-  if (shot && PAST[0] && PAST[0].shot === shot) { PAST[0].steps[0].after = out.undo[0].after; PAST[0].name = name.replace(/1 張$/, ++PAST[0].n + ' 張'); PAST[0].at = new Date(); return; }
-  PAST.unshift({ what: what, name: name, steps: out.undo, back: !!back, shot: shot || '', n: 1, at: new Date() });
-  PAST.length = Math.min(PAST.length, 5);
+  if (shot && PAST[0] && PAST[0].shot === shot) { PAST[0].steps[0].after = out.undo[0].after; PAST[0].name = name.replace(/1 張$/, ++PAST[0].n + ' 張'); PAST[0].at = new Date(); }
+  else { PAST.unshift({ no: ++PAST_NO, what: what, name: name, steps: out.undo, shot: shot || '', n: 1, at: new Date() }); PAST.length = Math.min(PAST.length, 5); }
+  LAST = { how: 'did', e: PAST[0] };
 }
-function pastText(e) { return [el('span', { text: (e.back ? '復原「' + e.what + '」' : e.what) + '　' }), el('b', { text: e.name })]; }
+function pastText(e) { return [el('span', { text: e.what + '　' }), el('b', { text: e.name })]; }
 /* 這筆之後那一列又改過，就先說，不用等後端擋。照片另外算，後來拍的會留著。 */
 function pastStale(e) {
   return e.steps.some(function (s) {
@@ -1585,24 +1588,32 @@ function pastStale(e) {
     return s.before && cols.every(function (c, i) { return c === 'photo' || s.before[i] === s.after[i]; }) ? false : !same(s.after);
   });
 }
-function undoPast(e, button, warn) {
+/* again：把退掉的放回去。兩個方向都走 undoBuild，它回傳的 undo 就是反方向要用的。 */
+function undoPast(e, button, warn, again) {
   function no(text) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: text })); }
   if (busy) return;
-  if (pastStale(e)) { no('這筆後來又改過，請先復原較新的那一筆。'); return; }
+  if (pastStale(e)) { no(again ? '這筆後來又改過，不能放回去。' : '這筆後來又改過，請先復原較新的那一筆。'); return; }
   if (e.steps.some(function (s) { return !s.before && SHOTS.some(function (x) { return x.kind === s.kind && x.item === String(s.after[0]); }); })) { no('這一項的照片還在傳，等傳完再復原。'); return; }
-  sendBuild(button, warn, function () { return server('undoBuild', e.steps, e.what); }, null, function (out) {
-    PAST.splice(PAST.indexOf(e), 1); remember(e.what, e.name, out, !e.back);
+  sendBuild(button, warn, function () { return server('undoBuild', e.steps, e.what, !!again); }, null, function (out) {
+    var from = again ? UNDONE : PAST, at = from.indexOf(e); if (at >= 0) from.splice(at, 1);
+    e.steps = out.undo;
+    // 放回原本的順序：從「前幾筆」挑中間一筆退掉再放回，還是在中間
+    if (again) { PAST.push(e); PAST.sort(function (a, b) { return b.no - a.no; }); } else UNDONE.unshift(e);
+    LAST = { how: again ? 'redid' : 'undid', e: e };
   });
 }
 function pastBar() { var n = el('div', { class: 'lastdone', 'data-past': '' }); fillPast(n); return n; }
 function fillPast(n) {
-  var first = PAST[0], warn = el('div', {}); n.textContent = ''; n.hidden = !first;
-  if (!first) return;
-  function button(e, cls) { var b = el('button', { type: 'button', class: cls, text: '↶ 復原', 'aria-label': '復原：' + e.what + ' ' + e.name, on: { click: function () { undoPast(e, b, warn); } } }); return b; }
+  var next = PAST[0], warn = el('div', {}); n.textContent = ''; n.hidden = !LAST;
+  if (!LAST) return;
+  function button(e, cls, again) { var b = el('button', { type: 'button', class: cls, text: again ? '取消復原' : '↶ 復原', 'aria-label': (again ? '取消復原：' : '復原：') + e.what + ' ' + e.name, on: { click: function () { undoPast(e, b, warn, again); } } }); return b; }
   var list = el('div', { class: 'pastlist', hidden: !PAST_OPEN || PAST.length < 2 }, PAST.slice(1).map(function (e) { return el('div', {}, el('span', {}, el('span', { class: 'small', text: ('0' + e.at.getHours()).slice(-2) + ':' + ('0' + e.at.getMinutes()).slice(-2) + '　' }), pastText(e)), button(e, 'go line')); }));
   var more = PAST.length > 1 ? link('前幾筆', function () { PAST_OPEN = list.hidden; list.hidden = !PAST_OPEN; more.setAttribute('aria-expanded', String(PAST_OPEN)); }) : '';
   if (more) more.setAttribute('aria-expanded', String(!list.hidden));
-  n.append(el('div', { class: 'pastnow' }, el('span', { role: 'status' }, '剛才：', pastText(first)), el('div', { class: 'actions' }, button(first, 'go'), more)), warn, list);
+  // 「復原」固定在最前面：連按時位置不會變，不會按到旁邊的「取消復原」
+  n.append(el('div', { class: 'pastnow' }, el('div', { class: 'actions' }, next ? button(next, 'go') : el('button', { type: 'button', class: 'go', disabled: true, text: '↶ 復原' }), UNDONE[0] ? button(UNDONE[0], 'go line', true) : '', more),
+    el('div', { class: 'pasttext', role: 'status' }, el('div', {}, { did: '剛才：', undid: '已復原：', redid: '已放回：' }[LAST.how], pastText(LAST.e)),
+      !next ? el('div', { class: 'small', text: '沒有可以復原的了' }) : next !== LAST.e ? el('div', { class: 'small' }, '再按復原會退：', next.what + '　' + next.name) : '')), warn, list);
 }
 function paintPast() { document.querySelectorAll('[data-past]').forEach(fillPast); }
 /* ---------- 預計施作：2026-12-28、2027-01 上旬、2027-01（整個月），空白＝還沒填 ---------- */
@@ -2260,7 +2271,7 @@ async function sendShots() {
       var data = await blobText(s.blob), out = await inLine(function () { return server('addPhoto', s.kind, s.item, s.id, data).then(function (o) { putBuild(o); return o; }); });
       data = null; SHOTS.splice(SHOTS.indexOf(s), 1); shotSaid(s).done++; ALL_PHOTOS = {};
       await forgetShot(s);
-      showNewPhoto(s, out); remember('照片', s.label + ' 1 張', out, false, s.kind + ':' + s.item); paintPast();
+      showNewPhoto(s, out); remember('照片', s.label + ' 1 張', out, s.kind + ':' + s.item); paintPast();
     } catch (e) {
       s.state = 'fail'; s.why = reason(e);
       if (!document.querySelector('[data-shot]')) toast('有照片沒傳成功，到「建案」可以再試一次。照片還留著。');
@@ -2624,6 +2635,76 @@ function projectMap(p) {
   }
   load();
   return box;
+}
+/* ---------- 學習：只看，不能改。打開才讀，登入時不讀 ---------- */
+CAN.push(['learn', '學習', '看作答、批改和常犯的錯，不能改']); GATE.learn = ['learn'];
+var LEARN = null, LEARN_ASK = null, LEARN_BAD = '';
+/* 後端的列改成一筆一筆，新的在前。同課程同觀念最新的一筆才算數：有再考日期就是要再考。 */
+function readLearn(rows) {
+  var last = {}, list = rows.map(function (r) {
+    return { id: r[0], date: r[1], course: r[2].trim() || '沒寫課程', idea: r[3].trim() || '沒寫觀念', ask: r[4], mine: r[5], marked: r[6], again: r[8].trim(),
+      wrong: r[7].split('、').map(function (t) { return t.trim(); }).filter(function (t, i, a) { return t && a.indexOf(t) === i; }) };
+  }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : b.id.localeCompare(a.id, 'en', { numeric: true }); });
+  list.forEach(function (x) { var k = x.course + '\n' + x.idea; x.newest = !last[k]; last[k] = true; });
+  return list;
+}
+function learnDay(d) { return /^\d{4}-\d\d-\d\d$/.test(d) ? shortDate(d) : d; }
+function learnTag(x) {
+  if (!x.again) return el('span', { class: 'tag green', text: '通過' });
+  if (!x.newest) return el('span', { class: 'tag', text: '後來考過了' });
+  var late = /^\d{4}-\d\d-\d\d$/.test(x.again) && daysTo(x.again) < 0;
+  return el('span', { class: late ? 'tag red' : 'tag blue', text: learnDay(x.again) + ' 再考' + (late ? '，過了' : '') });
+}
+/* 常犯的錯：次數多的在前，一樣多就看最近的。 */
+function learnWrong(list) {
+  var by = {}, out = [];
+  list.forEach(function (x) { x.wrong.forEach(function (w) { if (!by['w' + w]) out.push(by['w' + w] = { id: 'w' + w, text: w, rows: [] }); by['w' + w].rows.push(x); }); });
+  return out.sort(function (a, b) { return b.rows.length - a.rows.length || (a.rows[0].date < b.rows[0].date ? 1 : a.rows[0].date > b.rows[0].date ? -1 : 0); });
+}
+/* 每次從選單打開都再讀一次，學習專案剛寫的才看得到。讀過的先顯示，有不一樣才重畫。 */
+function loadLearn() {
+  if (LEARN_ASK) return;
+  LEARN_BAD = '';
+  function again() { LEARN_ASK = null; if (view.name === 'learn') { view.scroll = window.scrollY; draw(); } }
+  LEARN_ASK = server('getLearn').then(function (out) {
+    var text = JSON.stringify(out); if (LEARN && LEARN.text === text) { LEARN_ASK = null; return; }
+    LEARN = { text: text, error: out.error || '', list: readLearn(out.rows) }; again();
+  }).catch(function (e) { LEARN_BAD = reason(e); again(); });
+}
+function showLearn() {
+  var body = el('div', { class: 'todobody' }), home = SEEN['learn||'] = SEEN['learn||'] || { open: null, shown: {} };
+  main.append(el('h1', { text: '學習' }));
+  if (!home.read) { home.read = true; loadLearn(); }
+  if (LEARN_BAD) main.append(el('p', { class: 'warn', role: 'alert', text: (LEARN ? '沒讀到最新的，先顯示剛才讀過的：' : '學習讀不出來：') + LEARN_BAD }), el('button', { type: 'button', class: 'go line', style: 'margin-bottom:16px', text: '再讀一次', on: { click: function () { loadLearn(); draw(); } } }));
+  if (!LEARN) { if (!LEARN_BAD) main.append(el('p', { role: 'status', text: '讀取中…' })); return; }
+  if (LEARN.error) { main.append(el('p', { class: 'warn', text: '學習讀不出來：' + LEARN.error })); return; }
+  if (!LEARN.list.length) { main.append(el('p', { text: '還沒有紀錄。' })); return; }
+  var courses = LEARN.list.map(function (x) { return x.course; }).reverse().filter(function (c, i, a) { return a.indexOf(c) === i; }), where = courses.indexOf(view.id) >= 0 ? view.id : '';
+  var list = LEARN.list.filter(function (x) { return !where || x.course === where; }), again = list.filter(function (x) { return x.newest && x.again; }).sort(function (a, b) { return a.again < b.again ? -1 : a.again > b.again ? 1 : 0; }), wrong = learnWrong(list), now = home.tab || 'log';
+  main.append(el('div', { class: 'todos2' }, sideList(), body));
+  function item(key, text, count) { return el('button', { type: 'button', 'aria-pressed': String(key === where), on: { click: function () { if (!busy) go({ name: 'learn', id: key || undefined }); } } }, el('span', { text: text }), el('span', { class: 'count', text: String(count) })); }
+  function sideList() {
+    var nav = el('div', { class: 'side', role: 'group', 'aria-label': '看哪一門課' }, item('', '全部', LEARN.list.length), courses.map(function (c) { return item(c, c, LEARN.list.filter(function (x) { return x.course === c; }).length); }));
+    var pick = el('button', { type: 'button', class: 'sidepick', 'aria-expanded': 'false', on: { click: function () { pick.setAttribute('aria-expanded', String(nav.classList.toggle('on'))); } } }, el('b', { text: where || '全部' }));
+    return el('div', {}, pick, nav);
+  }
+  function tabTo(k) { home.tab = k; seen().shown = {}; seen().card = ''; draw(); }
+  function sub(x) { return oneLine([where ? '' : x.course, learnDay(x.date)]); }
+  function part(label, text) { return text ? el('div', { class: 'learnq' }, el('span', { text: label }), text) : ''; }
+  function record(x) { return card(x.id, el('b', { text: x.idea }), sub(x), function () { return [part('題目', x.ask), part('我的答案', x.mine), part('批改', x.marked), part('常犯的錯', x.wrong.join('、'))]; }, { tag: learnTag(x) }); }
+  /* 從常犯的錯點一題：回紀錄，翻到那一頁、打開那一筆 */
+  function openRecord(x) { home.tab = 'log'; seen().shown = { log: Math.floor(list.indexOf(x) / PAGE) + 1 }; seen().card = x.id; draw(); var d = main.querySelector('.taskcard[open]'); if (d) d.scrollIntoView({ block: 'center' }); }
+  body.append(pickBar('picks three', '要看哪一種', [['log', '紀錄', list.length], ['again', '要再考', again.length], ['wrong', '常犯的錯', wrong.length]], now, tabTo));
+  if (now === 'wrong') {
+    body.append(wrong.length ? cards('wrong', wrong, function (w) {
+      return card(w.id, el('b', { text: w.text }), oneLine([w.rows.length + ' 次', '最近 ' + learnDay(w.rows[0].date)]), function () {
+        return paged(w.rows, 'in' + w.id, function (x) { return el('div', { class: 'bline learnrow' }, el('div', { class: 'blinein' }, el('button', { type: 'button', class: 'stepname', on: { click: function () { openRecord(x); } } }, el('b', { text: x.idea })), el('p', { class: 'small' }, sub(x)))); }, 'blines');
+      }, {});
+    }) : el('p', { text: '還沒有。' }));
+    return;
+  }
+  var some = now === 'again' ? again : list;
+  body.append(some.length ? cards(now, some, record) : el('p', { text: '沒有要再考的。' }));
 }
 
 /* ---------- 上傳謄本 ---------- */
@@ -3168,7 +3249,7 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, loan: function () { showLoan(view.id); }, update: showUpdate, access: showAccess };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, learn: showLearn, loan: function () { showLoan(view.id); }, update: showUpdate, access: showAccess };
 function draw() {
   if (!allowed(view.name)) view = { name: 'search' };
   main.textContent = '';
