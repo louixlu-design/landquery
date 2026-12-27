@@ -613,8 +613,8 @@ function showProjects() {
     if (tab === 'price') body.append(priceBlock()); else docStates(body, seen());
   }
 }
-/* 標題、左欄和右邊的空位。手機上左欄收成一個選單。 */
-function projectFrame(p, tab) {
+/* 標題、左欄和右邊的空位。手機上左欄收成一個選單。how 是別的畫面借用左欄時的不同：點了去哪裡（next）、右邊的字（count）、排在最上面不選專案的那一項（all）。 */
+function projectFrame(p, tab, how) {
   var home = projectHome(), body = el('div', { class: 'todobody' }), at = p && p.id + stateOf(p);
   if (at && home.at !== at) { home.at = at; home.open = stateOf(p); }   // 換專案或改狀態，左欄打開它那一組
   var list = el('div', {}), find = el('input', { type: 'search', autocomplete: 'off', placeholder: '找專案：名稱或編號', 'aria-label': '找專案' }), extra = [];
@@ -625,7 +625,7 @@ function projectFrame(p, tab) {
       query.p = ''; setAsk(null); go(next);
     } } }, el('span', { text: title }), count ? el('span', { class: 'count', text: String(count) }) : '');
   }
-  function one(x) { return item(x === p, x.title, DB.can.todo ? projectTodo(x).jobs.length : 0, { name: 'project', id: x.id }, 'inner'); }
+  function one(x) { return item(x === p, x.title, how ? how.count(x) : DB.can.todo ? projectTodo(x).jobs.length : 0, how ? how.next(x.id) : { name: 'project', id: x.id }, 'inner'); }
   function hits() {
     var word = norm(query.p || '').trim();
     return word ? DB.projects.filter(function (x) { return /^\d+$/.test(word) && x.id === Number(word) || norm(x.title + ' ' + x.name).indexOf(word) >= 0; }).sort(byId) : null;
@@ -644,12 +644,15 @@ function projectFrame(p, tab) {
   find.addEventListener('input', function () { query.p = find.value; delete seen().shown.find; paint(); });
   find.addEventListener('keydown', function (e) { var hit = e.key === 'Enter' && !e.isComposing && hits(); if (hit && hit.length) list.querySelector('button').click(); });
   paint();
-  if (DB.can.price) extra.push(item(tab === 'price', '全部開價紀錄', livePrices().length, { name: 'projects', tab: 'price' }));
-  extra.push(item(tab === 'docs', '謄本狀態', 0, { name: 'projects', tab: 'docs' }));
-  var nav = el('div', { class: 'side projects', role: 'group', 'aria-label': '看哪一個專案' }, find, list, el('hr'), extra);
-  var pick = el('button', { type: 'button', class: 'sidepick', 'aria-expanded': 'false', on: { click: function () { pick.setAttribute('aria-expanded', String(nav.classList.toggle('on'))); } } }, el('b', { text: p ? p.title : tab === 'price' ? '全部開價紀錄' : tab === 'docs' ? '謄本狀態' : '選專案' }));
+  if (how) extra = item(!p, how.all, 0, how.next());
+  else {
+    if (DB.can.price) extra.push(item(tab === 'price', '全部開價紀錄', livePrices().length, { name: 'projects', tab: 'price' }));
+    extra.push(item(tab === 'docs', '謄本狀態', 0, { name: 'projects', tab: 'docs' }));
+  }
+  var nav = el('div', { class: 'side projects', role: 'group', 'aria-label': '看哪一個專案' }, how ? [extra, el('hr')] : '', find, list, how ? '' : [el('hr'), extra]);
+  var pick = el('button', { type: 'button', class: 'sidepick', 'aria-expanded': 'false', on: { click: function () { pick.setAttribute('aria-expanded', String(nav.classList.toggle('on'))); } } }, el('b', { text: p ? p.title : how ? how.all : tab === 'price' ? '全部開價紀錄' : tab === 'docs' ? '謄本狀態' : '選專案' }));
   function shut() { nav.classList.remove('on'); pick.setAttribute('aria-expanded', 'false'); }
-  main.append(el('h1', { text: '專案', style: 'margin-bottom:12px' }), el('div', { class: 'todos2' }, el('div', {}, pick, nav), body));
+  main.append(how ? '' : el('h1', { text: '專案', style: 'margin-bottom:12px' }), el('div', { class: 'todos2' }, el('div', {}, pick, nav), body));
   return body;
 }
 function showProject(id) {
@@ -865,6 +868,67 @@ function showWho(F) {
     el('h2', { text: '我方三人' }), el('div', {}, ours.map(one)), el('h2', { text: '其他股東' }), others.length ? pages(others.length, 6, 'others', function (n) { return others.slice(0, n).map(one); }) : el('p', { text: '沒有。' }),
     el('p', { class: 'small', text: '照 Access 的算法：持份坪數佔全案的比例，分攤成本和賣價。「已售分得」沒有列，因為 Access 還沒有真的銷售合約。' }), gainNote(F));
 }
+/* ---------- 成本明細：左欄選專案，右邊是總成本和每一種費用 ---------- */
+/* 總成本是帳上記的全部，房屋也算。專案損益只算土地，有些合約價查不到的還會改用估計，兩邊不同時在畫面上講清楚。
+   空白是還沒填，0 是填了 0。 */
+function costOf(p) {
+  if (p.costs) return p.costs;
+  var deals = DB.T['取得合約'].filter(function (c) { return c.project === p.id; }), fees = DB.T['費用'].filter(function (f) { return f.project === p.id; }), kinds = [];
+  function blank(v) { return v === '' || v === null || v === undefined; }
+  function dealRow(c, names) {
+    var got = names.filter(function (n) { return !blank(c[n]); });
+    return { deal: c, title: c.no, note: c.note, amount: got.length ? sumOf(got, function (n) { return c[n]; }) : '', lack: got.length < names.length };
+  }
+  function part(key, title, rows) { return { key: key, title: title, rows: rows, sum: sumOf(rows, function (r) { return r.amount; }), lack: rows.filter(function (r) { return r.lack; }).length }; }
+  var price = part('price', '合約價', deals.map(function (c) { return dealRow(c, blank(c.total) ? ['landPrice', 'housePrice'].filter(function (n) { return !blank(c[n]); }).concat(blank(c.landPrice) && blank(c.housePrice) ? 'total' : []) : ['total']); }));
+  var parts = [price, part('scribe', '代書費', deals.map(function (c) { return dealRow(c, ['scribe']); })), part('agent', '仲介費', deals.map(function (c) { return dealRow(c, ['agent']); })), part('tax', '稅（契稅、土地增值稅）', deals.map(function (c) { return dealRow(c, ['deedTax', 'gainTax']); }))];
+  fees.forEach(function (f) { var k = f.kind || '沒有分類'; if (kinds.indexOf(k) < 0) kinds.push(k); });
+  kinds.forEach(function (k) { parts.push(part('fee', k, fees.filter(function (f) { return (f.kind || '沒有分類') === k; }).map(function (f) { return { title: f.vendor || k, note: [f.note, f.owner === '' ? '' : '只算 ' + (DB.owner[f.owner] ? DB.owner[f.owner].name : '不明')].filter(Boolean).join('，'), amount: f.amount, lack: blank(f.amount) }; }))); });
+  function add(key) { return sumOf(parts.filter(function (x) { return x.key === key; }), function (x) { return x.sum; }); }
+  return (p.costs = { p: p, parts: parts, deals: deals, total: sumOf(parts, function (x) { return x.sum; }), lack: price.lack, by: add });
+}
+function lackTag(c) { return c.lack ? el('span', { class: 'tag red', text: c.lack + ' 份還沒填' }) : c.deals.length ? '' : el('span', { class: 'tag red', text: '沒有合約' }); }
+function showCost(F) {
+  var p = DB.project[view.id] || null, body = projectFrame(p, '', { all: '全部專案', next: function (id) { return id ? { name: 'finance', tab: 'cost', id: id } : { name: 'finance', tab: 'cost' }; }, count: function (x) { var c = costOf(x); return c.lack ? '缺 ' + c.lack + ' 份' : ''; } });
+  if (p) costPart(F, p, body); else costAll(body);
+}
+function costAll(body) {
+  var all = DB.projects.map(costOf), short = all.filter(function (c) { return c.lack || !c.deals.length; }).sort(function (a, b) { return byId(a.p, b.p); });
+  function sum(rows) { return sumOf(rows, function (c) { return c.total; }); }
+  function name(c) { return link(c.p.title, function () { go({ name: 'finance', tab: 'cost', id: c.p.id }); }); }
+  body.append(el('h2', { class: 'desk', text: '全部專案' }), el('div', { class: 'stats' }, stat('總成本', money(sum(all))), stat('專案', all.length + ' 個'), stat('合約價還沒填齊', short.length + ' 個專案')));
+  var box = el('div', {});
+  if (short.length) box.append(fold('合約價還沒填齊的', short.length + ' 個', function () { return pagedTable('costshort', ['專案', '還沒填', '>已經記的成本'], short, function (c) { return [name(c), lackTag(c), money(c.total)]; }); }));
+  projectGroups().forEach(function (g) {
+    var some = g.items.map(costOf);
+    box.append(fold(g.key, some.length + ' 個，' + money(sum(some)), function () {
+      return pagedTable('cost' + g.key, ['專案', '>總成本', '>合約價', '>代書＋仲介', '>稅', '>工程、利息等', '合約'], some, function (c) { return [name(c), el('b', { text: money(c.total) }), money(c.by('price')), money(c.by('scribe') + c.by('agent')), money(c.by('tax')), money(c.by('fee')), lackTag(c)]; });
+    }));
+  });
+  body.append(box, el('p', { class: 'small', text: '只加總 Access 有記的金額，還沒填的當 0，所以實際成本會比這裡高。點專案看每一種費用。' }));
+}
+function costPart(F, p, body) {
+  var c = costOf(p), g = F.gains.filter(function (x) { return x.id === p.id; })[0], box = el('div', {}), hasFee = c.parts.some(function (x) { return x.key === 'fee'; }), diff = '';
+  body.append(el('div', { class: 'ttl' }, el('h2', { text: p.title }), link('看專案', function () { go({ name: 'project', id: p.id }); })),
+    el('div', { class: 'stats' }, stat('總成本', c.total || c.deals.length && !c.lack ? money(c.total) : '還沒有資料'), g && g.ping && c.total && !c.lack ? stat('平均每坪', money(c.total / g.ping)) : '', stat('合約價', !c.deals.length ? '沒有合約' : c.lack ? c.lack + ' 份還沒填，共 ' + c.deals.length + ' 份' : c.deals.length + ' 份都填了')));
+  if (g && g.guess) diff = '專案損益沒有用這個數字：這個專案有合約價查不到，那邊用平均每坪 ' + money(g.guess) + ' 估，成本是 ' + money(g.cost) + '。';
+  else if (Math.abs(c.total - (g ? g.cost : 0)) > 1) diff = '專案損益用的成本是 ' + money(g ? g.cost : 0) + '，比這裡少 ' + money(c.total - (g ? g.cost : 0)) + '，因為那邊只算土地，房屋價格不算。';
+  if (diff) body.append(el('p', { class: 'small', text: diff }));
+  c.parts.forEach(function (x) {
+    var n = x.rows.length, none = x.lack === n, tax = x.key === 'tax', word = none ? '還沒填' : x.lack + ' 份還沒填，共 ' + n + ' 份';
+    if (!n) { if (x.key === 'price') box.append(fold(x.title, el('span', { class: 'tag red', text: '沒有合約' }), function () { return el('p', { text: 'Access 沒有這個專案的合約。' }); })); return; }
+    var state = !x.lack ? '' : x.key === 'price' ? el('span', { class: 'tag red', text: word }) : word;
+    box.append(fold(x.title, [x.rows.some(function (r) { return r.amount !== ''; }) ? money(x.sum) : '', x.sum && state || !none && state ? '　' : '', state], function () {
+      function cell(v) { return v === '' ? '還沒填' : money(v); }
+      if (tax) return pagedTable('part' + x.title, ['合約', '>契稅', '>土地增值稅'], x.rows, function (r) { return [r.title, cell(r.deal.deedTax), cell(r.deal.gainTax)]; });
+      return pagedTable('part' + x.title, [x.key === 'fee' ? '項目' : '合約', '>金額'].concat(x.key === 'price' || x.key === 'fee' ? '備註' : []), x.rows, function (r) {
+        return [r.title, r.amount === '' && x.key === 'price' ? el('span', { class: 'tag red', text: '還沒填' }) : cell(r.amount)].concat(x.key === 'price' ? [[Number(r.deal.housePrice) ? '含房屋 ' + money(r.deal.housePrice) : '', r.note].filter(Boolean).join('；')] : x.key === 'fee' ? [r.note] : []);
+      });
+    }));
+  });
+  if (!hasFee) box.append(fold('工程、利息等費用', '沒有記錄', function () { return el('p', { text: 'Access 沒有這個專案的工程、利息或其他費用。不確定是真的沒有，還是還沒記。' }); }));
+  body.append(box, el('p', { class: 'small', text: '資料來自 Access，這一頁只能看。「還沒填」是 Access 裡空白，0 是有填、金額是 0。' }));
+}
 /* 從下個月起 12 個月 */
 function cashflow(F, now) {
   var rent = sumOf(DB.fixed.rent, function (r) { return r[1]; });
@@ -895,10 +959,10 @@ function lots(assets, max) {
 
 function showFinance() {
   var tab = view.tab || 'sum', F = finance();
-  main.append(el('h1', { text: '月報' }), el('div', { class: 'tabs', role: 'group', 'aria-label': '月報' }, [['sum', '總表'], ['gain', '專案損益'], ['who', '股東損益'], ['loan', '借款'], ['cash', '現金流']].map(function (t) {
+  main.append(el('h1', { text: '月報' }), el('div', { class: 'tabs', role: 'group', 'aria-label': '月報' }, [['sum', '總表'], ['gain', '專案損益'], ['cost', '成本明細'], ['who', '股東損益'], ['loan', '借款'], ['cash', '現金流']].map(function (t) {
     return el('button', { type: 'button', 'aria-pressed': String(t[0] === tab), text: t[1], on: { click: function () { go({ name: 'finance', tab: t[0] }); } } });
   })));
-  ({ sum: showSum, gain: showGain, who: showWho, loan: showLoans, cash: showCash })[tab](F);
+  ({ sum: showSum, gain: showGain, cost: showCost, who: showWho, loan: showLoans, cash: showCash })[tab](F);
 }
 function showSum(F) {
   function line(label, f, strong) { return { strong: strong, cells: [label].concat(F.cols.map(f)) }; }
