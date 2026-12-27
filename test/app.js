@@ -790,12 +790,15 @@ function finance() {
    股東照 qry_股東損益_依人依專案：用持份坪數佔全案的比例分成本和賣價，再扣指定給他的費用。 */
 function gainOf(p, j, all, fees) {
   var deals = DB.T['取得合約'].filter(function (c) { return c.project === p.id; });
-  return { id: p.id, j: j, area: p.area, held: p.held, ping: rnd(p.area * PING, 2), cost: rnd(all), own: fees.filter(function (f) { return f.owner !== ''; }),
-    ask: Number(j.ask) || 0, value: rnd(p.area * PING, 2) * (Number(j.ask) || 0), lack: deals.filter(function (c) { return !Number(c.total) && !Number(c.landPrice); }).length };
+  // 合約價查不到的專案，用給的整案平均每坪成本；總表的帳面成本仍照 Access
+  var ping = rnd(p.area * PING, 2), guess = (DB.fixed && DB.fixed.guess || {})[p.id] || 0;
+  return { id: p.id, j: j, area: p.area, held: p.held, ping: ping, guess: guess, cost: guess ? rnd(ping * guess) + sumOf(fees, function (f) { return f.amount; }) : rnd(all), own: fees.filter(function (f) { return f.owner !== ''; }),
+    ask: Number(j.ask) || 0, value: ping * (Number(j.ask) || 0), lack: guess ? 0 : deals.filter(function (c) { return !Number(c.total) && !Number(c.landPrice); }).length };
 }
 /* 名義人併到真正的股東。對照表在後端，網頁裡不放。 */
 function realOwner(id) { var same = DB.fixed && DB.fixed.same || {}; return same[id] || id; }
 function gainText(n) { return n < 0 ? el('b', { class: 'loss', text: '-' + money(-n) }) : el('b', { text: money(n) }); }
+function costTag(g) { return g.guess ? [' ', el('span', { class: 'tag blue', text: '估計成本' })] : g.lack ? [' ', el('span', { class: 'tag red', text: '成本不全' })] : ''; }
 function rateText(a, b) { return b ? (a / b * 100).toFixed(0) + '%' : ''; }
 /* 兩個畫面共用：成交價打幾折 */
 var DEAL_AT = 100;
@@ -804,7 +807,8 @@ function dealBar() {
 }
 function gainNote(F) {
   var bad = F.gains.filter(function (g) { return g.ask && g.cost && g.lack; }).length;
-  return el('p', { class: 'small', text: '預估損益＝坪數 × 開價 × 成交折數 − 成本，路也用同一個開價算。還沒扣賣的時候的土地增值稅、仲介費和之後的利息。' + (bad ? '標「成本不全」的有合約沒填價錢，實際賺的會比這裡少。' : '') });
+  var guess = F.gains.filter(function (g) { return g.guess && g.ask; }).map(function (g) { return ('0' + g.id).slice(-2) + ' 每坪 ' + money(g.guess); });
+  return el('p', { class: 'small', text: (guess.length ? '標「估計成本」的，合約價查不到，整案用平均每坪成本算：' + guess.join('、') + '。' : '') + '預估損益＝坪數 × 開價 × 成交折數 − 成本，路也用同一個開價算。還沒扣賣的時候的土地增值稅、仲介費和之後的利息。' + (bad ? '標「成本不全」的有合約沒填價錢，實際賺的會比這裡少。' : '') });
 }
 function showGain(F) {
   var mem = seen(), mine = mem.mine === true, k = DEAL_AT / 100;
@@ -823,7 +827,7 @@ function showGain(F) {
     var some = good.filter(function (r) { return r.state === s; }); if (!some.length) return;
     box.append(fold(s, [some.length + ' 個，', gainText(sum(some, 'gain'))], function () {
       return pagedTable('gain' + s, ['專案', '>預估損益', '>報酬率', '>成本', '>每坪成本', '>每坪成交價'], some, function (r) {
-        return [[link(r.title, function () { go({ name: 'project', id: r.g.id }); }), r.g.lack ? [' ', el('span', { class: 'tag red', text: '成本不全' })] : ''], gainText(r.gain), rateText(r.gain, r.cost), money(r.cost), money(r.g.cost / r.g.ping), money(r.g.ask * k)];
+        return [[link(r.title, function () { go({ name: 'project', id: r.g.id }); }), costTag(r.g)], gainText(r.gain), rateText(r.gain, r.cost), money(r.cost), money(r.g.cost / r.g.ping), money(r.g.ask * k)];
       });
     }));
   });
@@ -852,7 +856,7 @@ function showWho(F) {
     return fold(w.name, [w.rows.length + ' 個專案，', gainText(w.gain)], function () {
       return [el('div', { class: 'stats' }, stat('預估損益', gainText(w.gain)), stat('分攤成本', money(sum(w.rows, 'cost'))), stat('分得賣價', money(sum(w.rows, 'sold'))), stat('個人費用', money(sum(w.rows, 'own')))),
         pagedTable('who' + w.id, ['專案', '>預估損益', '>持份', '>持份坪數', '>持份成本', '>分得賣價'], w.rows, function (r) {
-          return [[link(r.title, function () { go({ name: 'project', id: r.g.id }); }), r.g.lack ? [' ', el('span', { class: 'tag red', text: '成本不全' })] : ''], gainText(r.gain), (r.x * 100).toFixed(1) + '%', fmt(r.ping, 2), money(r.cost), money(r.sold)];
+          return [[link(r.title, function () { go({ name: 'project', id: r.g.id }); }), costTag(r.g)], gainText(r.gain), (r.x * 100).toFixed(1) + '%', fmt(r.ping, 2), money(r.cost), money(r.sold)];
         })];
     });
   }
@@ -916,7 +920,7 @@ function showSum(F) {
       fold('有設定、但沒算進負債', F.uncounted.length ? F.uncounted.length + ' 筆，' + money(sumOf(F.uncounted, function (s) { return s.amount; })) : '沒有', function () {
         return F.uncounted.length ? list('uncounted', ['權利人', '>設定金額', '擔保和說明'], F.uncounted, function (s) { return [s.bank, money(s.amount), [lots(s.assets, 3), s.note ? el('p', { class: 'small', style: 'margin:4px 0 0', text: s.note }) : '']]; }) : el('p', { text: '沒有。' });
       })),
-    el('p', { class: 'small', text: '資產＝坪數 × 每坪開價，沒填開價的用成本加 3 成，不是估價報告。房屋、車輛沒算。' + (F.noCost ? '帳面成本偏低：' + F.noCost + ' 個專案在 Access 沒有任何成本。' : '') }));
+    el('p', { class: 'small', text: '資產＝坪數 × 每坪開價，沒填開價的用成本加 3 成，不是估價報告。房屋、車輛沒算。' + (F.noCost ? '帳面成本偏低：' + F.noCost + ' 個專案在 Access 沒有任何成本。' : '') + '帳面成本只算 Access 有記的，沒有用估計值。' }));
 }
 function loanRate(l) { return l.rate === '' ? '待補' : [(l.rate * 100).toFixed(2) + '%', el('br'), el('span', { class: 'small', text: /^估算/.test(l.rateFrom) ? '估算' : '有依據' })]; }
 function loanDue(l) { return l.due ? l.due.replace(/-/g, '/') : el('span', { class: 'tag red', text: '待補' }); }
