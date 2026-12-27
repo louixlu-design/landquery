@@ -3226,35 +3226,125 @@ function printName(v, kind) {
   var place = v.section.length > 20 ? v.section.split('、')[0] + '等' : v.section, k = PRINT_KINDS.filter(function (x) { return x[0] === kind; })[0][1];
   return ['土地資料', v.town.split('、')[0] + place, k, v.date].join('_').replace(/[\\/:*?"<>|\s]+/g, '');
 }
+/* ---------- 附在後面的地籍圖 ---------- */
+/* 地籍圖謄本的頁尾有申領人的全名和查驗碼，QR 碼掃了也能查到原檔，要給外人的不能有。
+   在網頁裡畫成圖、蓋掉之後才放上去，印出來的 PDF 裡沒有原本的文字。
+   電子謄本的版面是固定的：頁尾從 95.1% 的高度開始，QR 碼在右上角。沒有文字的掃描檔認不出來，要請人看過。 */
+var PRINT_MAPS = {};
+function mapPages(pid, m) {
+  var k = pid + '|' + m.key;
+  if (!PRINT_MAPS[k]) { PRINT_MAPS[k] = server('getMap', pid, m.key, true).then(drawMap); PRINT_MAPS[k].catch(function () { delete PRINT_MAPS[k]; }); }
+  return PRINT_MAPS[k];
+}
+async function drawMap(file) {
+  if (/^image\//.test(file.type)) {
+    var img = new Image(); img.src = picSrc(file);
+    try { await img.decode(); } catch (e) { throw new Error('這種圖檔網頁印不出來，請換成 PDF。'); }
+    return { unsure: true, pages: [{ src: img.src, w: img.naturalWidth, h: img.naturalHeight }] };
+  }
+  var lib = await loadPdf(), doc = await lib.getDocument({ data: Uint8Array.from(atob(file.base64), function (c) { return c.charCodeAt(0); }), cMapUrl: CDN + 'cmaps/', cMapPacked: true, isEvalSupported: false, verbosity: 0 }).promise, all = [];
+  try {
+    for (var i = 1; i <= doc.numPages; i++) {
+      var page = await doc.getPage(i), items = (await page.getTextContent()).items.filter(function (t) { return t.str.trim(); });
+      all.push({ page: page, items: items, text: items.map(function (t) { return t.str; }).join('') });
+    }
+    // 有的後面還有界址坐標表，只要圖
+    var maps = all.filter(function (x) { return /地籍圖謄本/.test(x.text); }), out = { unsure: false, pages: [] };
+    if (!maps.length) maps = all;
+    for (var n = 0; n < maps.length; n++) out.pages.push(await drawPage(maps[n], out));
+    return out;
+  } finally { doc.destroy(); }
+}
+async function drawPage(x, out) {
+  var one = x.page.getViewport({ scale: 1 }), view = x.page.getViewport({ scale: 2400 / Math.max(one.width, one.height) }), c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = Math.round(view.width); c.height = Math.round(view.height);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  await x.page.render({ canvasContext: g, viewport: view }).promise;
+  var foot = x.items.filter(function (t) { return /網路申領|自行列印|種類碼|查驗/.test(t.str); }), a4 = Math.abs(view.height / view.width - 297 / 210) < 0.01;
+  if (foot.length || (a4 && /地籍圖謄本/.test(x.text))) {
+    var top = Math.min.apply(null, [c.height * 0.951].concat(foot.map(function (t) { return view.convertToViewportPoint(t.transform[4], t.transform[5] + (t.height || 8))[1]; })));
+    g.fillStyle = '#fff'; g.fillRect(0, Math.floor(top), c.width, c.height); g.fillRect(c.width * 0.775, c.height * 0.058, c.width * 0.157, c.height * 0.107);
+    if (!a4) out.unsure = true;
+  } else out.unsure = true;
+  var src = c.toDataURL('image/png'), size = { src: src, w: c.width, h: c.height };
+  c.width = c.height = 0;   // 手機記憶體小，畫完就放掉
+  return size;
+}
+/* 先勾最新的一張；舊的那張如果有新的沒寫到的地號，也一起勾 */
+function pickMaps(p, maps) {
+  var on = {}, have = {};
+  maps.forEach(function (m, i) {
+    var d = m.doc && DB.docs.filter(function (x) { return x.id === m.doc; })[0], more = false;
+    p.lands.forEach(function (a) {
+      var hit = d && d.targets.length ? d.targets.some(function (t) { return t.asset === a.id; }) : m.name.indexOf(a.section) >= 0 && m.name.split(/[^\d-]+/).indexOf(a.no) >= 0;
+      if (hit && !have[a.id]) more = have[a.id] = true;
+    });
+    on[m.key] = i === 0 || more;
+  });
+  return on;
+}
+/* 直的 A4 照原本大小，圖上的比例尺才會準；其他的縮到一頁放得下 */
+function mapPaper(pic) { return el('div', { class: 'pmap' }, el('img', { src: pic.src, alt: '地籍圖', class: Math.abs(pic.h / pic.w - 297 / 210) < 0.01 ? null : 'fit' })); }
 function showPrint(id) {
   var p = DB.project[id];
   if (!p) { go({ name: 'projects' }); return; }
-  var mem = seen(), kind = mem.kind || 'sale', data = printData(p), fail = '', to = el('input', { type: 'text', maxlength: 40, placeholder: '可以不填，例如：王先生' }), price = el('input', { type: 'checkbox' }), pick = el('div', {}), warn = el('p', { class: 'warn', role: 'status' }), sheet = el('div', { class: 'sheet' });
+  var mem = seen(), kind = mem.kind || 'sale', data = printData(p), fail = '', to = el('input', { type: 'text', maxlength: 40, placeholder: '可以不填，例如：王先生' }), price = el('input', { type: 'checkbox' }), pick = el('div', {}), warn = el('p', { class: 'warn', role: 'status' }), mapBox = el('div', {}), maps = [], mapsReady = !p.lands.length, got = {}, withMap = el('input', { type: 'checkbox' }), mapText = el('span', { text: '附上地籍圖' }), sheet = el('div', { class: 'sheet' });
   var btn = el('button', { type: 'button', class: 'go', text: '列印或存成 PDF' }), ask = el('span', { text: '印出開價和總價' });
-  price.checked = true;
+  price.checked = true; withMap.checked = mem.withMap !== false;
+  function chosen() { return withMap.checked ? maps.filter(function (m) { return mem.maps[m.key]; }) : []; }
+  function mapSheets() { return [].concat.apply([], chosen().map(function (m) { return got[m.key] && got[m.key].pages ? got[m.key].pages.map(mapPaper) : []; })); }
+  /* 勾到的才讀。讀到一半不能印，不然會少一張；讀不到的講清楚，其他的照樣可以印。 */
+  function paintMaps() {
+    var use = chosen(), wait = false;
+    mapBox.textContent = '';
+    if (withMap.checked && maps.length > 1) mapBox.append(el('div', { class: 'form', style: 'margin-top:0' }, maps.map(function (m) {
+      var tick = el('input', { type: 'checkbox' }); tick.checked = !!mem.maps[m.key];
+      tick.addEventListener('change', function () { mem.maps[m.key] = tick.checked; paint(); });
+      return el('label', { class: 'tick' }, tick, ' ', el('span', { text: m.name.replace(/\.\w+$/, '') }));
+    })));
+    use.forEach(function (m) {
+      var g = got[m.key];
+      if (!g) { wait = true; got[m.key] = 'wait'; mapPages(p.id, m).then(function (v) { got[m.key] = v; }, function (e) { got[m.key] = { error: reason(e) }; }).then(function () { if (btn.isConnected) paint(); }); }
+      else if (g === 'wait') wait = true;
+      else if (g.error) mapBox.append(el('p', { class: 'warn', role: 'alert' }, '這張地籍圖讀不到，不會印出來：' + m.name + '。' + g.error + ' ', link('再試一次', function () { delete got[m.key]; paint(); })));
+      else if (g.unsure) mapBox.append(el('p', { class: 'warn', role: 'status', text: '「' + m.name + '」是掃描檔，沒辦法自動遮掉姓名。請往下看過圖上沒有不該給的內容再印。' }));
+    });
+    if (withMap.checked && !mapsReady || wait) mapBox.append(el('p', { class: 'small', role: 'status', text: '地籍圖讀取中…' }));
+    return wait || withMap.checked && !mapsReady;
+  }
   function paint() {
     pick.textContent = '';
     pick.append(el('div', { class: 'picks three', role: 'group', 'aria-label': '哪一種報表' }, PRINT_KINDS.map(function (k) { return el('button', { type: 'button', 'aria-pressed': String(k[0] === kind), text: k[1], on: { click: function () { kind = mem.kind = k[0]; paint(); } } }); })), el('p', { class: 'small', text: PRINT_KINDS.filter(function (k) { return k[0] === kind; })[0][2] }));
     warn.hidden = kind !== 'holder'; warn.textContent = '這一版有股東姓名，請只給股東。';
     var wait = kind === 'set' && !data.rights;
-    btn.disabled = wait; sheet.textContent = '';
+    btn.disabled = paintMaps() || wait; sheet.textContent = '';
     if (wait) { sheet.append(el('p', { class: fail ? 'warn' : null, role: fail ? 'alert' : 'status', text: fail || '抵押設定讀取中…' })); return; }
-    sheet.append(printPaper(p, data, kind, price.checked, to.value.trim())); fit();
+    sheet.append(printPaper(p, data, kind, price.checked, to.value.trim())); mapSheets().forEach(function (x) { sheet.append(x); }); fit();
   }
   /* 手機螢幕比 A4 窄，整張縮小，看到的就是印出來的 */
-  function fit() { var x = sheet.firstChild; if (x && x.tagName === 'TABLE') x.style.zoom = Math.min(1, sheet.clientWidth / 794); }
-  btn.addEventListener('click', function () {
-    var old = document.title, out = el('div', { id: 'printing' }, printPaper(p, data, kind, price.checked, to.value.trim()));
-    document.body.append(out); document.title = printName(data, kind);
+  function fit() { [].forEach.call(sheet.children, function (x) { if (x.tagName !== 'P') x.style.zoom = Math.min(1, sheet.clientWidth / 794); }); }
+  btn.addEventListener('click', async function () {
+    var old = document.title, out = el('div', { id: 'printing' }, printPaper(p, data, kind, price.checked, to.value.trim()), mapSheets());
+    btn.disabled = true; document.body.append(out);
+    // 圖還沒解開就印會是空白頁
+    await Promise.all([].map.call(out.querySelectorAll('img'), function (i) { return i.decode().catch(function () {}); }));
+    btn.disabled = false; document.title = printName(data, kind);
     window.addEventListener('afterprint', function () { out.remove(); document.title = old; }, { once: true });
     window.print();
   });
-  to.addEventListener('input', paint); price.addEventListener('change', paint);
+  to.addEventListener('input', paint); price.addEventListener('change', paint); withMap.addEventListener('change', function () { mem.withMap = withMap.checked; paint(); });
   new ResizeObserver(fit).observe(sheet);
   main.append(link('回專案', function () { go({ name: 'project', id: p.id }); }), el('h1', { text: '列印、做成 PDF', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: p.title }), pick,
-    el('div', { class: 'form', style: 'align-items:flex-end;margin-top:0' }, el('label', { class: 'grow' }, '提供給', to), el('label', { class: 'tick' }, price, ' ', ask), btn), warn,
+    el('div', { class: 'form', style: 'align-items:flex-end;margin-top:0' }, el('label', { class: 'grow' }, '提供給', to), el('label', { class: 'tick' }, price, ' ', ask), el('label', { class: 'tick' }, withMap, ' ', mapText), btn), mapBox, warn,
     el('p', { class: 'small', text: '要傳給人：按下去後，「目的地」選「另存為 PDF」，再用 LINE 或信件傳。手機在列印畫面按分享，也能傳 PDF。' }), sheet);
   if (!data.ask) { price.checked = false; price.disabled = true; ask.textContent = '這個專案沒填開價，所以不印價錢'; }
+  function noMap(text) { maps = []; mapsReady = true; withMap.checked = false; withMap.disabled = true; mapText.textContent = text; }
+  if (!p.lands.length) noMap('沒有土地，不附地籍圖');
+  else mapsOf(p).then(function (d) {
+    // 註記一類的不給外人
+    maps = d.maps.filter(function (m) { return !/一類/.test(m.name); }); mapsReady = true; mem.maps = mem.maps || pickMaps(p, maps);
+    if (!maps.length) noMap(d.warn ? '地籍圖這次沒讀到，請重新整理' : d.maps.length ? '地籍圖都是一類的，不附' : '雲端還沒有這個專案的地籍圖');
+  }, function (e) { noMap('地籍圖沒讀到：' + reason(e)); }).then(function () { if (sheet.isConnected) paint(); });
   paint();
   if (!data.rights) server('previewShare', { project: p.id, name: '列印', kind: '含開價和抵押', until: data.date }).then(function (v) { data.rights = v.rights; }, function (e) { fail = '抵押設定讀不到：' + reason(e); }).then(function () { if (sheet.isConnected && kind === 'set') paint(); });
 }
