@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window.self) return;
-document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">月報</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="guests" hidden>留言</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
+document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">月報</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="guests" hidden>留言</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
 /* 同一份程式開兩個地方：財務後台（另一個網址 desk/）是完整的平台；工作平台一樣，只少了財務。財務的資料後端只送給財務後台。 */
 var FIN = document.documentElement.getAttribute('data-app') === 'fin';
@@ -2976,6 +2976,76 @@ function ganttChart(box, d) {
       })),
     el('div', { class: 'gone' }, empty), d.seed.limit ? el('p', { class: 'small cfoot', text: d.seed.limit }) : '');
 }
+/* ---------- 學習：只看，不能改。打開才讀，登入時不讀 ---------- */
+CAN.push(['learn', '學習', '看作答、批改和常犯的錯，不能改']); GATE.learn = ['learn'];
+var LEARN = null, LEARN_ASK = null, LEARN_BAD = '';
+/* 後端的列改成一筆一筆，新的在前。同課程同觀念最新的一筆才算數：有再考日期就是要再考。 */
+function readLearn(rows) {
+  var last = {}, list = rows.map(function (r) {
+    return { id: r[0], date: r[1], course: r[2].trim() || '沒寫課程', idea: r[3].trim() || '沒寫觀念', ask: r[4], mine: r[5], marked: r[6], again: r[8].trim(),
+      wrong: r[7].split('、').map(function (t) { return t.trim(); }).filter(function (t, i, a) { return t && a.indexOf(t) === i; }) };
+  }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : b.id.localeCompare(a.id, 'en', { numeric: true }); });
+  list.forEach(function (x) { var k = x.course + '\n' + x.idea; x.newest = !last[k]; last[k] = true; });
+  return list;
+}
+function learnDay(d) { return /^\d{4}-\d\d-\d\d$/.test(d) ? shortDate(d) : d; }
+function learnTag(x) {
+  if (!x.again) return el('span', { class: 'tag green', text: '通過' });
+  if (!x.newest) return el('span', { class: 'tag', text: '後來考過了' });
+  var late = /^\d{4}-\d\d-\d\d$/.test(x.again) && daysTo(x.again) < 0;
+  return el('span', { class: late ? 'tag red' : 'tag blue', text: learnDay(x.again) + ' 再考' + (late ? '，過了' : '') });
+}
+/* 常犯的錯：次數多的在前，一樣多就看最近的。 */
+function learnWrong(list) {
+  var by = {}, out = [];
+  list.forEach(function (x) { x.wrong.forEach(function (w) { if (!by['w' + w]) out.push(by['w' + w] = { id: 'w' + w, text: w, rows: [] }); by['w' + w].rows.push(x); }); });
+  return out.sort(function (a, b) { return b.rows.length - a.rows.length || (a.rows[0].date < b.rows[0].date ? 1 : a.rows[0].date > b.rows[0].date ? -1 : 0); });
+}
+/* 每次從選單打開都再讀一次，學習專案剛寫的才看得到。讀過的先顯示，有不一樣才重畫。 */
+function loadLearn() {
+  if (LEARN_ASK) return;
+  LEARN_BAD = '';
+  function again() { LEARN_ASK = null; if (view.name === 'learn') { view.scroll = window.scrollY; draw(); } }
+  LEARN_ASK = server('getLearn').then(function (out) {
+    var text = JSON.stringify(out); if (LEARN && LEARN.text === text) { LEARN_ASK = null; return; }
+    LEARN = { text: text, error: out.error || '', list: readLearn(out.rows) }; again();
+  }).catch(function (e) { LEARN_BAD = reason(e); again(); });
+}
+function showLearn() {
+  var body = el('div', { class: 'todobody' }), home = SEEN['learn||'] = SEEN['learn||'] || { open: null, shown: {} };
+  main.append(el('h1', { text: '學習' }));
+  if (!home.read) { home.read = true; loadLearn(); }
+  if (LEARN_BAD) main.append(el('p', { class: 'warn', role: 'alert', text: (LEARN ? '沒讀到最新的，先顯示剛才讀過的：' : '學習讀不出來：') + LEARN_BAD }), el('button', { type: 'button', class: 'go line', style: 'margin-bottom:16px', text: '再讀一次', on: { click: function () { loadLearn(); draw(); } } }));
+  if (!LEARN) { if (!LEARN_BAD) main.append(el('p', { role: 'status', text: '讀取中…' })); return; }
+  if (LEARN.error) { main.append(el('p', { class: 'warn', text: '學習讀不出來：' + LEARN.error })); return; }
+  if (!LEARN.list.length) { main.append(el('p', { text: '還沒有紀錄。' })); return; }
+  var courses = LEARN.list.map(function (x) { return x.course; }).reverse().filter(function (c, i, a) { return a.indexOf(c) === i; }), where = courses.indexOf(view.id) >= 0 ? view.id : '';
+  var list = LEARN.list.filter(function (x) { return !where || x.course === where; }), again = list.filter(function (x) { return x.newest && x.again; }).sort(function (a, b) { return a.again < b.again ? -1 : a.again > b.again ? 1 : 0; }), wrong = learnWrong(list), now = home.tab || 'log';
+  main.append(el('div', { class: 'todos2' }, sideList(), body));
+  function item(key, text, count) { return el('button', { type: 'button', 'aria-pressed': String(key === where), on: { click: function () { if (!busy) go({ name: 'learn', id: key || undefined }); } } }, el('span', { text: text }), el('span', { class: 'count', text: String(count) })); }
+  function sideList() {
+    var nav = el('div', { class: 'side', role: 'group', 'aria-label': '看哪一門課' }, item('', '全部', LEARN.list.length), courses.map(function (c) { return item(c, c, LEARN.list.filter(function (x) { return x.course === c; }).length); }));
+    var pick = el('button', { type: 'button', class: 'sidepick', 'aria-expanded': 'false', on: { click: function () { pick.setAttribute('aria-expanded', String(nav.classList.toggle('on'))); } } }, el('b', { text: where || '全部' }));
+    return el('div', {}, pick, nav);
+  }
+  function tabTo(k) { home.tab = k; seen().shown = {}; seen().card = ''; draw(); }
+  function sub(x) { return oneLine([where ? '' : x.course, learnDay(x.date)]); }
+  function part(label, text) { return text ? el('div', { class: 'learnq' }, el('span', { text: label }), text) : ''; }
+  function record(x) { return card(x.id, el('b', { text: x.idea }), sub(x), function () { return [part('題目', x.ask), part('我的答案', x.mine), part('批改', x.marked), part('常犯的錯', x.wrong.join('、'))]; }, { tag: learnTag(x) }); }
+  /* 從常犯的錯點一題：回紀錄，翻到那一頁、打開那一筆 */
+  function openRecord(x) { home.tab = 'log'; seen().shown = { log: Math.floor(list.indexOf(x) / PAGE) + 1 }; seen().card = x.id; draw(); var d = main.querySelector('.taskcard[open]'); if (d) d.scrollIntoView({ block: 'center' }); }
+  body.append(pickBar('picks three', '要看哪一種', [['log', '紀錄', list.length], ['again', '要再考', again.length], ['wrong', '常犯的錯', wrong.length]], now, tabTo));
+  if (now === 'wrong') {
+    body.append(wrong.length ? cards('wrong', wrong, function (w) {
+      return card(w.id, el('b', { text: w.text }), oneLine([w.rows.length + ' 次', '最近 ' + learnDay(w.rows[0].date)]), function () {
+        return paged(w.rows, 'in' + w.id, function (x) { return el('div', { class: 'bline learnrow' }, el('div', { class: 'blinein' }, el('button', { type: 'button', class: 'stepname', on: { click: function () { openRecord(x); } } }, el('b', { text: x.idea })), el('p', { class: 'small' }, sub(x)))); }, 'blines');
+      }, {});
+    }) : el('p', { text: '還沒有。' }));
+    return;
+  }
+  var some = now === 'again' ? again : list;
+  body.append(some.length ? cards(now, some, record) : el('p', { text: '沒有要再考的。' }));
+}
 /* ---------- 訪客留言 ---------- */
 GATE.guests = ['todo'];
 var GUESTS = null, GUEST_BAD = '', GUEST_ASK = null;
@@ -3661,7 +3731,7 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccess };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccess };
 function draw() {
   if (!allowed(view.name)) view = { name: 'search' };
   main.textContent = '';
