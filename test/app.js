@@ -476,6 +476,7 @@ function build(data) {
   });
   db.assets.sort(byPlace);
   db.fills = data.tables['成本填補'] || null;
+  db.idle = data.idle || null;
   db.places = data.places ? data.places.rows.map(readPlace) : []; db.placeError = data.places && data.places.error || '';
   db.asks = data.asks || null;
   db.prices = data.prices ? data.prices.rows.map(readPrice) : []; db.priceError = data.prices && data.prices.error || ''; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
@@ -3729,6 +3730,48 @@ function costPart(F, p, body) {
   }
   body.append(el('p', { class: 'small', style: 'margin-top:16px', text: '「還沒填」是空白，0 是有填、金額是 0。' + (canFill() ? '在這裡填的不會改到 Access，更新 Access 也不會蓋掉。' : '資料來自 Access，這裡只能看。') }));
 }
+/* ---------- 自動登出的時間 ---------- */
+/* 計時在 finance.js 的 leaveWhenIdle，兩個平台共用。這裡把時間換成設定的；0 是不自動登出。 */
+function setIdle(t) { DB.idle = t; IDLE = (FIN ? t.fin : t.work) * 60000 || Infinity; }
+function startIdle() { setIdle(DB.idle || { work: 0, fin: 10 }); leaveWhenIdle(); }
+function showAccessIdle() {
+  showAccess();
+  var spot = el('div', { style: 'margin:0 0 20px' });
+  main.querySelector('p.small').after(spot);
+  idleBox(spot, false);
+}
+function idleBox(spot, open) {
+  var t = DB.idle, say = function (n) { return n ? n + ' 分鐘' : '不自動登出'; };
+  spot.textContent = '';
+  spot.append(fold('自動登出', FIN ? '工作平台 ' + say(t.work) + '，財務後台 ' + say(t.fin) : say(t.work), function () {
+    function field(label, value, max, hint) {
+      var i = el('input', { type: 'number', inputmode: 'numeric', min: 1, max: max, step: 1, placeholder: hint, style: 'width:150px' });
+      i.value = i.defaultValue = value || '';
+      return [el('label', {}, label, i), i];
+    }
+    var work = field('工作平台（分鐘）', t.work, 480, '不自動登出'), fin = FIN ? field('財務後台（分鐘）', t.fin, 60, '10') : null;
+    var ok = el('button', { type: 'submit', class: 'go', text: '儲存' }), long = el('p', { class: 'warn', role: 'status', hidden: true, text: '財務後台超過 15 分鐘，離開座位時別人比較容易看到財務資料。還是可以存。' }), warn = el('div', { role: 'alert' });
+    var form = el('form', { class: 'form', style: 'margin:8px 0;align-items:flex-end', novalidate: true }, work[0], fin && fin[0], ok);
+    function check() { long.hidden = !fin || !(Number(fin[1].value) > 15); }
+    if (fin) fin[1].addEventListener('input', check);
+    check();
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault(); if (ok.disabled) return;
+      warn.textContent = '';
+      try {
+        if (work[1].validity.badInput || fin && fin[1].validity.badInput) throw new Error('請填數字。');
+        var next = { work: Number(work[1].value) };
+        if (fin) next.fin = fin[1].value === '' ? 10 : Number(fin[1].value);
+        ok.disabled = true;
+        setIdle(await server('saveIdle', next));
+        idleBox(spot, true); toast('自動登出時間改好了');
+      } catch (x) { ok.disabled = false; warn.append(el('p', { class: 'warn', text: '沒有改成功：' + reason(x) })); }
+    });
+    return [form, long, warn,
+      el('p', { class: 'small', text: '這段時間都沒動滑鼠、鍵盤或螢幕就登出，打到一半沒存的內容會不見。工作平台空白就是不自動登出。' + (FIN ? '財務後台空白是 10 分鐘，最多 60 分鐘，因為滿 1 小時本來就要重新登入。' : '財務後台的時間，要到財務後台的「權限」改。') }),
+      el('p', { class: 'small', text: '所有人都用同一個時間。已經打開的其他畫面，重新整理後才會換成新的。' })];
+  }, { free: true, open: open }));
+}
 
 /* ---------- 上傳謄本 ---------- */
 var PDF = (function () {
@@ -4272,7 +4315,7 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccess };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccessIdle };
 function draw() {
   if (!allowed(view.name)) view = { name: 'search' };
   main.textContent = '';
@@ -4298,7 +4341,7 @@ server('getData').then(function (data) {
   DB = build(data);
   document.querySelectorAll('[data-go]').forEach(function (b) { b.hidden = !allowed(b.dataset.go); });
   if (FIN && !DB.can.fin) { main.textContent = ''; main.append(el('p', { class: 'warn', text: '這個帳號沒有開放這裡的資料。' })); return; }
-  draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); resumeShots(); if (FIN) { leaveWhenIdle(); if (HOST.hello) HOST.hello(main); }
+  draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); resumeShots(); startIdle(); if (FIN) { ; if (HOST.hello) HOST.hello(main); }
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }), el('button', { type: 'button', class: 'go', text: '再試一次', on: { click: function () { location.reload(); } } }));
 });
