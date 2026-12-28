@@ -67,6 +67,81 @@ var HOST = (function () {
       })();
     });
   }
+  /* ---------- 財務密碼（只有財務後台） ---------- */
+  /* pass 是後端給的通行證，和 Google 憑證一樣只放記憶體。滿一小時，或 Google 重新登入，就再輸入一次。 */
+  var pass = '', passTill = 0, greet = null, asking = null, me = '';
+  function passed() { return pass && Date.now() < passTill; }
+  function took(r) { pass = r.pass; passTill = Date.now() + 3600e3 - 60000; if (r.last) greet = r; }
+  function field(label, fresh) {
+    var i = el('input', { type: 'password', inputmode: 'numeric', maxlength: 12, autocomplete: fresh ? 'new-password' : 'off' });
+    return [el('label', {}, label, i), i];
+  }
+  /* s 是後端說的狀態。change 是自己要換密碼，可以取消。 */
+  function askPass(s, change) {
+    if (asking) return asking;
+    if (change) s.name = me; else me = s.name;
+    asking = new Promise(function (ok) {
+      var card = el('form', {}), box = el('div', { class: 'gate shut', role: 'dialog', 'aria-modal': 'true', 'aria-label': '輸入密碼' }, card), warn = el('div', { role: 'alert' });
+      function out() { return link('登出', HOST.leave); }
+      function end(r) { if (r) took(r); box.remove(); asking = null; ok(); }
+      function say(text) { warn.textContent = ''; if (text) warn.append(el('p', { class: 'warn', text: text })); }
+      function put() { card.textContent = ''; card.append.apply(card, [].slice.call(arguments).filter(Boolean)); }
+      function busy(b, text, job) {
+        var was = b.textContent; b.disabled = true; b.textContent = text; say('');
+        job().catch(function (e) { say(reason(e)); }).then(function () { b.disabled = false; b.textContent = was; });
+      }
+      async function ask(fn, args) {
+        if (!valid()) { await signIn('登入時間到了，請再登入一次。'); }
+        var o = await send(fn, args);
+        if (o.login) { token = ''; await signIn('登入已失效，請再登入一次。'); o = await send(fn, args); }
+        if (o.denied) { HOST.leave(); throw new Error('這個帳號不能進來。'); }
+        if (o.error) throw new Error(o.error);
+        return o.value;
+      }
+      async function look() { s = await ask('passState', []); draw(); }
+      function again() { var b = el('button', { type: 'button', class: 'go line', text: '再看一次' }); b.addEventListener('click', function () { busy(b, '讀取中…', look); }); return b; }
+      function first(i) { setTimeout(function () { i.focus(); }, 30); }
+      function draw(text) {
+        card.onsubmit = function (e) { e.preventDefault(); };
+        if (change || s.mode === 'open') return fresh();
+        if (s.mode !== 'ask') {
+          var why = s.mode === 'wait' ? '錯太多次，' + s.till + ' 以後再試。' : s.mode === 'dead' ? '連錯 10 次，已經鎖住，要重設才能再用。' : '還沒有設定密碼。';
+          return put(el('h1', { text: s.mode === 'none' ? '設定密碼' : '請輸入密碼' }), el('p', { class: 'warn', text: why }), s.mode === 'wait' ? null : help(), el('div', { class: 'inside' }, again(), out()));
+        }
+        var f = field('密碼'), b = el('button', { type: 'submit', class: 'go', text: '進入' });
+        put(el('h1', { text: '請輸入密碼' }), el('p', { class: 'small', text: s.name }), warn, f[0], b, el('div', { class: 'inside' }, link('忘記密碼', forgot), out()));
+        say(text || (s.bad ? count() : ''));
+        card.onsubmit = function (e) {
+          e.preventDefault(); if (b.disabled) return; if (!f[1].value) return f[1].focus();
+          busy(b, '核對中…', async function () { var r = await ask('enterPass', [f[1].value]); if (r.ok) return end(r); s = r.state; draw(s.mode === 'ask' ? '密碼不對。' + count() : ''); });
+        };
+        first(f[1]);
+      }
+      function count() { return s.hard ? '再錯 ' + s.left + ' 次就會鎖住，要重設才能再用。' : '再錯 ' + s.left + ' 次會鎖 15 分鐘。'; }
+      function help() { return el('p', { text: s.owner ? '請用管理帳號在後台打開設定，30 分鐘內回來這裡設新的。' : '請 ' + s.boss + ' 在「權限」幫你打開，30 分鐘內回來這裡設新的。' }); }
+      function forgot() { say(''); put(el('h1', { text: '忘記密碼' }), help(), el('p', { class: 'small', text: '設好新的之前，舊密碼還是能用。' }), warn, el('div', { class: 'inside' }, again(), link('回去輸入', function () { draw(); }))); }
+      function fresh() {
+        var o = change ? field('現在的密碼') : null, a = field('新密碼（6 到 12 位數字）', true), c = field('再打一次', true), b = el('button', { type: 'submit', class: 'go', text: change ? '改密碼' : '設定並進入' });
+        put(el('h1', { text: change ? '改密碼' : '設定密碼' }), el('p', { class: 'small', text: s.name + (!change && s.till ? '，請在 ' + s.till + ' 前設好' : '') }), warn, o && o[0], a[0], c[0], el('p', { class: 'small', text: '不要用生日、電話，也不要跟手機解鎖碼一樣。瀏覽器問要不要記住，請按不要。' }), b,
+          el('div', { class: 'inside' }, change ? link('取消', function () { end(); }) : el('span'), change ? null : out()));
+        card.onsubmit = function (e) {
+          e.preventDefault(); if (b.disabled) return;
+          if (!/^\d{6,12}$/.test(a[1].value)) return say('密碼要 6 到 12 位數字。');
+          if (a[1].value !== c[1].value) return say('兩次打的不一樣。');
+          busy(b, '設定中…', async function () {
+            var r = await ask('setPass', [a[1].value, o ? o[1].value : '']); if (r.ok) { end(r); if (change) toast('密碼改好了'); return; }
+            s = r.state; if (change && s.mode === 'ask') return say('現在的密碼不對。' + count()); change = false; pass = ''; draw();
+          });
+        };
+        first((o || a)[1]);
+      }
+      draw(); cover_(box);
+    });
+    return asking;
+  }
+  /* 滿一小時，不等他按下一個東西就先蓋住 */
+  if (FIN) setInterval(function () { if (pass && !passed() && !waiting && !asking) call('passState', []).catch(function () { /* 按下一步時會再問 */ }); }, 15000);
+
   /* 登入畫面蓋在上面，不清掉後面的內容；憑證一小時到期時，正在核對的謄本不會不見。 */
   function signIn(note) {
     if (waiting) return waiting;
@@ -74,10 +149,10 @@ var HOST = (function () {
       return new Promise(function (ok, fail) {
         var spot = el('div', { class: 'gbtn' }), front = cover;
         if (front) { front.querySelector('.enter').hidden = true; front.querySelector('.in').append(spot); }
-        var box = front || el('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: '工作平台' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot, link('先不登入，回到畫面', function () { id.cancel(); box.remove(); fail(new Error('還沒登入，所以這一步沒有做。要做的話再按一次。')); })));
+        var box = front || el('div', { class: FIN ? 'gate shut' : 'gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': '登入' }, el('div', {}, el('h1', { text: FIN ? '請登入' : '工作平台' }), el('p', { text: note || '請用名單上的 Google 帳號登入。' }), spot, FIN ? link('登出', HOST.leave) : link('先不登入，回到畫面', function () { id.cancel(); box.remove(); fail(new Error('還沒登入，所以這一步沒有做。要做的話再按一次。')); })));
         if (!front) cover_(box);
         function done(r) {
-          token = r.credential; claims = read(token); step('登入成功');
+          token = r.credential; claims = read(token); pass = ''; step('登入成功');
           id.cancel();
           spot.remove(); cover = null; waiting = null;
           // 第一次讀資料要等幾秒，封面留著講清楚，不要讓人以為當掉
@@ -140,7 +215,7 @@ var HOST = (function () {
         var ask = [{ part: n, last: last, device: navigator.userAgent, app: FIN ? 'fin' : '' }];
         return send('getData', ask).catch(function () { return send('getData', ask); });
       }));
-      var bad = got.filter(function (o) { return o.login || o.denied || o.error; })[0];
+      var bad = got.filter(function (o) { return o.login || o.denied || o.error || o.pass; })[0];
       if (bad) return bad;
       var all = got.map(function (o) { return o.value; }), value = Object.assign.apply(null, [{}].concat(all));
       value.tables = Object.assign.apply(null, [{}].concat(all.map(function (v) { return v.tables; })));
@@ -151,25 +226,30 @@ var HOST = (function () {
     var res;
     try {
       // 不帶 cookie：同時登入幾個 Google 帳號都不影響
-      res = await fetch(CFG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: token, fn: fn, args: args }) });
+      res = await fetch(CFG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, keepalive: fn === 'leavePass', body: JSON.stringify(pass ? { token: token, pass: pass, fn: fn, args: args } : { token: token, fn: fn, args: args }) });
       var text = await res.text(), out;
     } catch (e) { throw new Error('連不上資料，請檢查網路再試一次。'); }
-    finally { if (fn !== 'getData') uncover(); }
+    finally { if (fn !== 'getData' && !/Pass|passState/.test(fn)) uncover(); }
     try { out = JSON.parse(text); } catch (e) { throw new Error('資料伺服器沒有正常回應，請稍後再試。'); }
     return out;
   }
   async function call(fn, args) {
     if (!valid()) await signIn(token ? '登入時間到了，請再登入一次。剛才的內容還在。' : '');
     if (outside()) { await turnAway(); return call(fn, args); }
-    var go = fn === 'getData' ? sendAll : send, out = await go(fn, args);
+    var go = fn === 'getData' ? sendAll : send, out = null;
+    if (FIN && !passed()) { pass = ''; out = await send('passState', []); if (out.value) { await askPass(out.value); out = null; } else if (out.error) out = null; }   // 沒有財務權限的，讓下面照舊說明
+    if (!out) out = await go(fn, args);
     if (out.login) { token = ''; await signIn('登入已失效，請再登入一次。'); out = await go(fn, args); }
     if (out.denied) { await turnAway(); return call(fn, args); }
+    if (out.pass) { if (!FIN) throw new Error('這一步要到財務後台做。'); pass = ''; await askPass(out.pass); return call(fn, args); }
     if (out.error) throw new Error(out.error);
     return out.value;
   }
   return {
     call: call,
-    leave: function () { google.accounts.id.disableAutoSelect(); location.reload(); },
+    leave: function () { google.accounts.id.disableAutoSelect(); if (pass && valid()) send('leavePass', [pass]).catch(function () { /* 一小時後也會自己失效 */ }); location.reload(); },
+    /* 進來之後說一次上次的時間，以及之後有沒有人打錯 */
+    hello: function (main) { if (!greet) return; if (greet.bad) main.prepend(el('p', { class: 'warn', text: '上次進來之後，有 ' + greet.bad + ' 次密碼打錯。不是你的話，請改密碼。' })); main.prepend(el('p', { class: 'small', text: '上次進來：' + greet.last })); greet = null; },
     step: step,
     go: function (now, next) { history.replaceState(now, ''); history.pushState(next, ''); },
     onBack: function (fn) { window.addEventListener('popstate', function (e) { fn(e.state); }); },
@@ -181,6 +261,7 @@ var HOST = (function () {
       try { localStorage.setItem('own', '1'); } catch (e) { /* 存不了就算了，只是自己開分享網址也會被計次 */ }
       document.querySelector('header').hidden = false;
       var who = document.getElementById('who');
+      if (FIN) who.append(' ', link('改密碼', async function () { try { if (!valid() || !passed()) await call('passState', []); askPass({}, true); } catch (e) { toast(reason(e)); } }));
       who.append(' ', link('登出', this.leave));
     }
   };
@@ -394,6 +475,7 @@ function build(data) {
     p.missing = p.lands.filter(function (a) { return !a.date; });
   });
   db.assets.sort(byPlace);
+  db.idle = data.idle || null;
   db.places = data.places ? data.places.rows.map(readPlace) : []; db.placeError = data.places && data.places.error || '';
   db.asks = data.asks || null;
   db.prices = data.prices ? data.prices.rows.map(readPrice) : []; db.priceError = data.prices && data.prices.error || ''; db.todoError = data.todos && data.todos.error || ''; db.todos = data.todos ? data.todos.rows.map(readTodo) : []; db.contacts = data.contacts ? data.contacts.rows.map(readContact) : []; db.contactError = data.contacts && data.contacts.error || ''; linkTodos(db);
@@ -2913,6 +2995,20 @@ function showAccess() {
         return d.log.length ? list('accesslog', ['時間', '對象', '改了什麼', '誰改的'], d.log, function (r) { return [slash(r.at), r.who.replace(/（[^（]*@[^）]*）$/, ''), r.what, r.by]; }) : el('p', { text: '還沒有改過。' });
       }, { free: true })));
   }
+  /* 財務密碼：只能打開重設，看不到密碼。只有財務後台有這一塊。 */
+  function passBox(rows) {
+    var says = { open: function (r) { return '重設開著，' + (r.till ? r.till + ' 前有效' : '有效中'); }, none: function () { return '還沒設定'; }, dead: function () { return '已鎖住，錯了 10 次'; }, wait: function (r) { return '錯太多次，' + r.till + ' 以後才能再試'; }, ask: function (r) { return '已設定' + (r.last ? '，上次進來 ' + slash(r.last) : '') + (r.bad ? '，之後錯 ' + r.bad + ' 次' : ''); } };
+    pw.textContent = '';
+    pw.append(fold('財務密碼', rows.some(function (r) { return r.mode === 'dead'; }) ? '有人被鎖住' : rows.length + ' 人', function () {
+      return [el('p', { class: 'small', text: '看不到任何人的密碼，只能讓對方重設。你自己的按右上角「改密碼」。' }), rows.length ? null : el('p', { text: '沒有其他人能進財務後台。' })].concat(rows.map(function (r) {
+        var b = el('button', { type: 'button', class: 'go line', text: r.mode === 'none' ? '讓 ' + r.name + ' 設定' : '讓 ' + r.name + ' 重設' }), warn = el('div', {});
+        b.addEventListener('click', async function () { b.disabled = true; try { passBox(await server('openPass', r.email)); toast('打開了，請 ' + r.name + ' 30 分鐘內設好'); } catch (e) { b.disabled = false; warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: reason(e) })); } });
+        return el('div', { class: 'passrow' }, el('div', {}, el('b', { text: r.name }), el('div', { class: 'small', text: says[r.mode](r) })), b, warn);
+      }));
+    }, { open: true, free: true }));
+  }
+  var pw = el('div', { style: 'margin-top:28px' });
+  if (FIN) { main.append(pw); server('listPass').then(passBox).catch(function (e) { pw.append(el('p', { class: 'warn', text: reason(e) })); }); }
   server('listAccess').then(draw).catch(function (e) { body.textContent = ''; body.append(el('p', { class: 'warn', text: reason(e) })); });
 }
 /* ---------- 地籍圖 ---------- */
@@ -3499,6 +3595,48 @@ function showPrint(id) {
   });
   mapsDone(); paint();
 }
+/* ---------- 自動登出的時間 ---------- */
+/* 計時在 finance.js 的 leaveWhenIdle，兩個平台共用。這裡把時間換成設定的；0 是不自動登出。 */
+function setIdle(t) { DB.idle = t; IDLE = (FIN ? t.fin : t.work) * 60000 || Infinity; }
+function startIdle() { setIdle(DB.idle || { work: 0, fin: 10 }); leaveWhenIdle(); }
+function showAccessIdle() {
+  showAccess();
+  var spot = el('div', { style: 'margin:0 0 20px' });
+  main.querySelector('p.small').after(spot);
+  idleBox(spot, false);
+}
+function idleBox(spot, open) {
+  var t = DB.idle, say = function (n) { return n ? n + ' 分鐘' : '不自動登出'; };
+  spot.textContent = '';
+  spot.append(fold('自動登出', FIN ? '工作平台 ' + say(t.work) + '，財務後台 ' + say(t.fin) : say(t.work), function () {
+    function field(label, value, max, hint) {
+      var i = el('input', { type: 'number', inputmode: 'numeric', min: 1, max: max, step: 1, placeholder: hint, style: 'width:150px' });
+      i.value = i.defaultValue = value || '';
+      return [el('label', {}, label, i), i];
+    }
+    var work = field('工作平台（分鐘）', t.work, 480, '不自動登出'), fin = FIN ? field('財務後台（分鐘）', t.fin, 60, '10') : null;
+    var ok = el('button', { type: 'submit', class: 'go', text: '儲存' }), long = el('p', { class: 'warn', role: 'status', hidden: true, text: '財務後台超過 15 分鐘，離開座位時別人比較容易看到財務資料。還是可以存。' }), warn = el('div', { role: 'alert' });
+    var form = el('form', { class: 'form', style: 'margin:8px 0;align-items:flex-end', novalidate: true }, work[0], fin && fin[0], ok);
+    function check() { long.hidden = !fin || !(Number(fin[1].value) > 15); }
+    if (fin) fin[1].addEventListener('input', check);
+    check();
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault(); if (ok.disabled) return;
+      warn.textContent = '';
+      try {
+        if (work[1].validity.badInput || fin && fin[1].validity.badInput) throw new Error('請填數字。');
+        var next = { work: Number(work[1].value) };
+        if (fin) next.fin = fin[1].value === '' ? 10 : Number(fin[1].value);
+        ok.disabled = true;
+        setIdle(await server('saveIdle', next));
+        idleBox(spot, true); toast('自動登出時間改好了');
+      } catch (x) { ok.disabled = false; warn.append(el('p', { class: 'warn', text: '沒有改成功：' + reason(x) })); }
+    });
+    return [form, long, warn,
+      el('p', { class: 'small', text: '這段時間都沒動滑鼠、鍵盤或螢幕就登出，打到一半沒存的內容會不見。工作平台空白就是不自動登出。' + (FIN ? '財務後台空白是 10 分鐘，最多 60 分鐘，因為滿 1 小時本來就要重新登入。' : '財務後台的時間，要到財務後台的「權限」改。') }),
+      el('p', { class: 'small', text: '所有人都用同一個時間。已經打開的其他畫面，重新整理後才會換成新的。' })];
+  }, { free: true, open: open }));
+}
 
 /* ---------- 上傳謄本 ---------- */
 var PDF = (function () {
@@ -3975,7 +4113,7 @@ function loadReader() {
 function showUpdate() {
   var pick = el('input', { type: 'file', accept: '.accdb', 'aria-label': '選擇財產.accdb' }), out = el('div', { style: 'margin-top:20px' }), auto = el('p', { role: 'status', text: '正在找雲端的 Access 副本…' }), turn = 0;
   main.append(el('h1', { text: '更新資料' }), el('p', { text: '先看差異，按確認才會更新。Access 檔不會被修改。' }), auto, el('p', {}, el('label', {}, '自己選檔：', pick)), out,
-    el('p', { class: 'small', style: 'margin-top:28px' }, DB.updated.replace(/試算表欄是公式.*$/, ''), el('br'), el('a', { href: gUrl('https://docs.google.com/spreadsheets/d/' + encodeURIComponent(HOST.sheet(DB)) + '/edit'), target: '_blank', rel: 'noopener', text: '打開試算表的核對表' })));
+    el('p', { class: 'small', style: 'margin-top:28px' }, DB.updated.replace(/試算表欄是公式.*$/, '')));
   function say(text, cls) { out.textContent = ''; out.append(el('p', { class: cls || null, role: 'status', text: text })); }
   function stamp(ms) { var d = new Date(ms), two = function (n) { return ('0' + n).slice(-2); }; return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
   async function compare(name, time, load) {
@@ -4042,7 +4180,7 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccess };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccessIdle };
 function draw() {
   if (!allowed(view.name)) view = { name: 'search' };
   main.textContent = '';
@@ -4068,7 +4206,7 @@ server('getData').then(function (data) {
   DB = build(data);
   document.querySelectorAll('[data-go]').forEach(function (b) { b.hidden = !allowed(b.dataset.go); });
   if (FIN && !DB.can.fin) { main.textContent = ''; main.append(el('p', { class: 'warn', text: '這個帳號沒有開放這裡的資料。' })); return; }
-  draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); resumeShots(); if (FIN) { leaveWhenIdle(); if (HOST.hello) HOST.hello(main); }
+  draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); resumeShots(); startIdle(); if (FIN) { ; if (HOST.hello) HOST.hello(main); }
 }).catch(function (e) {
   main.textContent = ''; main.append(el('p', { class: 'warn', text: '資料讀取失敗：' + reason(e) }), el('button', { type: 'button', class: 'go', text: '再試一次', on: { click: function () { location.reload(); } } }));
 });
