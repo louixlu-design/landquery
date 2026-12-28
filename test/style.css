@@ -209,10 +209,12 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 }
 
 .loss { color: #A32A2A; } .dealat { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 4px 20px 12px 0; vertical-align: middle; } .dealat select { min-height: 44px; font-size: 16px; } .dealat input { width: 20px; height: 20px; }
+.costact { align-items: center; gap: 4px 14px; } .costnum { font-variant-numeric: tabular-nums; } .filling .form { margin: 8px 0; } .filling .hint { margin: 0; }
 body { padding-bottom: 48px; } .testband { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; margin: 0; padding: 6px 16px; background: #7A1F3D; color: #fff; text-align: center; font-size: 15px; }
 .testband { display: flex; justify-content: center; align-items: center; gap: 12px; box-sizing: border-box; min-height: 52px; } .testband select { min-height: 40px; max-width: 60vw; font: inherit; } .cover.guest { bottom: 52px; --full: calc(100svh - 52px); }
 .gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(28,37,33,.45); }
 .gate > div { width: min(420px, 100%); padding: 28px; background: #fff; border-radius: 8px; }
+.gate.shut { background: #F4F6F4; } .gate form { display: grid; gap: 14px; width: min(420px, 100%); padding: 28px; border: 1px solid #D9DFDB; border-radius: 8px; background: #fff; } .gate form > * { margin: 0; min-width: 0; } .gate form .warn { margin: 0; } .gate form [role=alert]:empty { display: none; } .gate form label { display: grid; gap: 4px; font-size: 13px; color: #53605A; } .gate form input { width: 100%; min-height: 50px; padding: 0 14px; border: 1px solid #8A9690; border-radius: 6px; background: #fff; color: #1C2521; font-size: 22px; letter-spacing: 4px; } .gate form .go[type=submit] { min-height: 50px; font-weight: 700; } .passrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid #E6EAE7; } .passrow > div:last-child { flex-basis: 100%; } .passrow > div:last-child:empty { display: none; }
 .gbtn { min-height: 44px; color-scheme: light; }
 .cover { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 24px; background: #1B4A3B; color: #fff; text-align: center; }
 .cover .in { display: grid; justify-items: center; gap: 28px; }
