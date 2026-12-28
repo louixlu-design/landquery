@@ -3692,11 +3692,11 @@ function compareBox(rows, names) {
 
 /* ---------- 填一個數字 ---------- */
 function undoFill(id, back) { return function () { sendJob(null, null, function () { return server('voidCost', id, back); }, putFills, '改回來了'); }; }
-/* r 是要填的那一格；沒給就是新增一筆費用，first 是先選好的類別。 */
-function fillForm(p, r, first) {
+/* r 是要填的那一格；沒給就是新增一筆費用。 */
+function fillForm(p, r) {
   var x = r && r.fill, extra = !r || r.o.web, warn = el('div', {}), hint = el('p', { class: 'small', role: 'status' }), save = el('button', { type: 'button', class: 'go', text: '存' });
   var sum = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: 20, placeholder: '例如 1200000' }), note = el('input', { type: 'text', maxlength: 300, autocomplete: 'off' }), name = extra && el('input', { type: 'text', maxlength: 50, autocomplete: 'off', placeholder: '例如付給誰' });
-  var kind = extra && el('select', {}, el('option', { value: '', text: '請選' }), FILL_KINDS.map(function (k) { return el('option', { value: k, text: k, selected: (r ? r.o.kind : first) === k }); }));
+  var kind = extra && el('select', {}, el('option', { value: '', text: '請選' }), FILL_KINDS.map(function (k) { return el('option', { value: k, text: k, selected: !!r && r.o.kind === k }); }));
   if (r && !blank(r.amount)) sum.value = fmt(r.amount, 0);
   if (x) note.value = x.note; if (extra && r) name.value = r.o.vendor;
   function read() { var t = norm(sum.value).replace(/[,\s元]/g, ''); return /^\d+$/.test(t) ? Number(t) : NaN; }
@@ -3715,11 +3715,11 @@ function fillForm(p, r, first) {
   return box;
 }
 function openFill(key) { if (busy) return; FILL_ASK = FILL_ASK === key ? '' : key; view.scroll = window.scrollY; draw(); var i = main.querySelector('.filling input'); if (i) i.focus(); }
-/* 新增費用的按鈕，按了在原地打開。每一種費用裡面和整頁最下面都有。 */
-function addFee(p, kind, text) {
+/* 新增費用的按鈕，固定放在整頁最下面，不收進區塊裡。 */
+function addFee(p) {
   if (!canFill()) return '';
-  var key = p.id + '|new|' + (kind || '');
-  return FILL_ASK === key ? el('div', { class: 'addfee filling' }, el('h3', { text: '新增一筆費用' }), fillForm(p, null, kind)) : el('button', { type: 'button', class: 'go line addfee', text: text || '新增一筆費用', on: { click: function () { openFill(key); } } });
+  var key = p.id + '|new';
+  return FILL_ASK === key ? el('div', { class: 'addfee filling' }, el('h3', { text: '新增一筆費用' }), fillForm(p, null)) : el('button', { type: 'button', class: 'go line addfee', text: '新增一筆費用', on: { click: function () { openFill(key); } } });
 }
 function costLine(p, r, red) {
   var key = [p.id, r.table, r.o.id, r.k].join('|'), on = FILL_ASK === key, x = r.fill, raw = r.o.raw[r.k];
@@ -3739,12 +3739,12 @@ function costPart(F, p, body) {
     var n = x.rows.length, unit = x.key === 'tax' || x.key === 'fee' ? ' 筆' : ' 份', none = x.lack === n, word = none ? '還沒填' : x.lack + unit + '還沒填，共 ' + n + unit;
     if (!n) { if (x.key === 'price') box.append(fold(x.title, el('span', { class: 'tag red', text: '沒有合約' }), function () { return el('p', { text: 'Access 沒有這個專案的合約。' }); })); return; }
     var state = !x.lack ? '' : x.key === 'price' ? el('span', { class: 'tag red', text: word }) : word;
-    box.append(fold(x.title, [none ? '' : money(x.sum), !none && state ? '　' : '', state], function () { return [paged(x.rows, 'part' + x.title, function (r) { return costLine(p, r, x.key === 'price'); }, 'blines'), x.key === 'fee' ? addFee(p, x.title, '新增一筆' + (FILL_KINDS.indexOf(x.title) >= 0 && x.title !== '其他' ? x.title : '費用')) : '']; }));
+    box.append(fold(x.title, [none ? '' : money(x.sum), !none && state ? '　' : '', state], function () { return paged(x.rows, 'part' + x.title, function (r) { return costLine(p, r, x.key === 'price'); }, 'blines'); }));
   });
-  if (!hasFee) box.append(fold('工程、利息等費用', '沒有記錄', function () { return [el('p', { text: 'Access 沒有這個專案的工程、利息或其他費用。不確定是真的沒有，還是還沒記。' }), addFee(p, 'none')]; }));
+  if (!hasFee) box.append(fold('工程、利息等費用', '沒有記錄', function () { return el('p', { text: 'Access 沒有這個專案的工程、利息或其他費用。不確定是真的沒有，還是還沒記。' + (canFill() ? '要新增，按最下面的「新增一筆費用」。' : '') }); }));
   if (mine.length) box.append(fold('網頁填的和 Access 比較', mine.length + ' 筆', function () { return compareBox(mine); }));
   body.append(box);
-  body.append.apply(body, [hasFee ? addFee(p, '', '新增其他種類的費用') : ''].filter(Boolean));
+  if (canFill()) body.append(addFee(p));
   body.append(el('p', { class: 'small', style: 'margin-top:16px', text: '「還沒填」是空白，0 是有填、金額是 0。' + (canFill() ? '在這裡填的不會改到 Access，更新 Access 也不會蓋掉。' : '資料來自 Access，這裡只能看。') }));
 }
 /* ---------- 自動登出的時間 ---------- */
