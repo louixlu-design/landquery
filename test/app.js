@@ -2746,19 +2746,41 @@ function askLine(p, before) {
   return el('div', { class: 'askline' }, el('p', { class: before || web ? 'state' : 'state bare' }, before ? ['每坪開價 ', el('b', { text: askText(p.ask) })] : '', web ? (before ? '，' : '開價 ') + shortDate(last.at.slice(0, 10)) + ' 在網頁改的' : '', btn),
     web && raw !== last.access ? el('p', { class: 'warn', text: 'Access 的開價後來改成 ' + askText(raw) + '，現在還是用網頁的。' }) : '', box);
 }
+/* 自己開過的價。每個對象只看最近一次開的，才知道現在外面有哪些價錢。 */
+function myPrices(p) { return livePrices(p).filter(function (x) { return x.from === PRICE_FROM[0]; }); }
+function sameWho(a, b) { return a.replace(/\s/g, '') === b.replace(/\s/g, ''); }
+function lastPrices(p, skip) {
+  var out = [];
+  myPrices(p).forEach(function (x) { if (!(skip && sameWho(x.who, skip)) && !out.some(function (y) { return sameWho(y.who, x.who); })) out.push(x); });
+  return out;
+}
+/* 和開給別人的價錢比，不一樣就講，不擋。skip 是現在這個對象，不和自己比。 */
+function priceDiff(p, n, skip) {
+  var all = lastPrices(p, skip), off = all.filter(function (x) { return x.price !== n; }), some = off.slice(0, 3).map(function (x) { return x.who + ' ' + perPing4(x.price); }).join('、');
+  if (!(n > 0) || !all.length) return '';
+  return off.length ? el('p', { class: 'warn', role: 'status', text: '和你開給別人的不一樣：' + some + (off.length > 3 ? ' 等 ' + off.length + ' 位' : '') + '。確定的話照樣可以存。' }) : el('p', { class: 'small', role: 'status', text: '和你開給別人的價錢一樣。' });
+}
+/* 點一下帶入開過的價 */
+function pricePick(p, use) {
+  if (DB.priceError) return el('p', { class: 'warn', text: '開價紀錄讀不出來，沒辦法和開過的價比：' + DB.priceError });
+  var all = myPrices(p);
+  return all.length ? el('div', {}, el('p', { class: 'lab', text: '我開過的價，點一下帶入' }), paged(all, 'mypick', function (x) {
+    return el('button', { type: 'button', class: 'prow pickprice', on: { click: function () { use(x); } } }, el('b', { text: perPing4(x.price) }), el('span', { text: x.who }), el('span', { class: 'hint', text: shortDate(x.date) }));
+  })) : el('p', { class: 'small', text: '這個專案還沒有你開過的價。' });
+}
 function askForm(p, before) {
-  var price = el('input', { type: 'text', inputmode: 'decimal', maxlength: 12, placeholder: '例如：18', value: Number(p.ask) ? String(p.ask / 10000) : '' }), hint = el('p', { class: 'small', role: 'status' }), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' }), land = printData(p).land, web = askWeb(p), rows = askRows(p).reverse();
+  var price = el('input', { type: 'text', inputmode: 'decimal', maxlength: 12, placeholder: '例如：18', value: Number(p.ask) ? String(p.ask / 10000) : '' }), hint = el('p', { class: 'small', role: 'status' }), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' }), land = printData(p).land, web = askWeb(p), rows = askRows(p).reverse(), diff = el('div', {}), from = null;
   function read() { return Math.round(Number(price.value.replace(/[,萬\s]/g, '')) * 10000); }
-  function say() { var n = read(); hint.textContent = n > 0 ? '每坪 ' + fmt(n, 0) + ' 元，待售 ' + fmt(land, 2) + ' 坪，總價 ' + fmt(Math.round(land * n), 0) + ' 元' : ''; }
+  function say() { var n = read(); hint.textContent = n > 0 ? '每坪 ' + fmt(n, 0) + ' 元，待售 ' + fmt(land, 2) + ' 坪，總價 ' + fmt(Math.round(land * n), 0) + ' 元' : ''; diff.textContent = ''; var d = priceDiff(p, n); if (d) diff.append(d); }
   price.addEventListener('input', say); say();
   save.addEventListener('click', function () {
     var n = read(); warn.textContent = '';
     var bad = !(n >= 100 && n <= 1e8) ? '請填每坪多少萬，例如 18。' : n === Number(p.ask) ? '和現在的開價一樣。' : '';
     if (bad) { warn.append(el('p', { class: 'warn', role: 'alert', text: bad })); return; }
-    saveAsk(p, n, save, warn, null, before);
+    saveAsk(p, n, save, warn, from && from.price === n ? { from: from.id } : null, before);
   });
   price.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) save.click(); });
-  return el('div', { class: 'newprice' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', {}, '每坪（萬）', price)), hint, warn,
+  return el('div', { class: 'newprice' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', {}, '每坪（萬）', price)), hint, diff, pricePick(p, function (x) { from = x; price.value = String(x.price / 10000); warn.textContent = ''; say(); save.focus(); }), warn,
     el('div', { class: 'actions' }, save, web ? link('改回 Access 的 ' + askText(DB.asks.raw[p.id]), function () { saveAsk(p, '', null, warn, null, before); }) : ''),
     el('p', { class: 'small', text: '列印、月報和已經給出去的分享網址，都會換成新的價錢。更新 Access 不會蓋掉。' }),
     rows.length ? fold('改過的紀錄', rows.length + ' 次', function () { return paged(rows, 'asks', function (x) { return el('p', {}, el('b', { text: askText(x.was) + ' → ' + (x.price === '' ? 'Access 的 ' + askText(x.access) : askText(x.price)) }), el('br'), el('span', { class: 'small', text: slash(x.at.slice(0, 16)) + ' ' + x.by + '，' + x.how })); }); }, { free: true }) : '');
@@ -2797,7 +2819,13 @@ function newPrice(p, from, close) {
     mainBox.hidden = !(canAsk() && kind.value === PRICE_FROM[0] && q && q.lands.length); if (mainBox.hidden) main.checked = false;
     mainText.textContent = '同時設為專案開價，列印就用這個價' + (q ? '（現在 ' + askText(q.ask) + '）' : '');
   }
-  kind.addEventListener('change', mainShow); if (project) project.addEventListener('change', mainShow); mainShow();
+  var diff = el('div', {});
+  function compare() {
+    var q = p || DB.project[Number(project.value)], d = q && kind.value === PRICE_FROM[0] && priceDiff(q, Math.round(Number(price.value.replace(/[,萬\s]/g, '')) * 10000), who.value.trim());
+    diff.textContent = ''; if (d) diff.append(d);
+  }
+  [kind, project].forEach(function (x) { if (x) x.addEventListener('change', function () { mainShow(); compare(); }); });
+  price.addEventListener('input', compare); who.addEventListener('input', compare); mainShow();
   date.value = later(0);
   save.addEventListener('click', function () {
     var n = Number(price.value.replace(/[,萬\s]/g, '')), id = p ? p.id : Number(project.value);
@@ -2806,7 +2834,7 @@ function newPrice(p, from, close) {
     var both = main.checked;
     sendJob(save, warn, function () { return server('addPrice', { project: id, date: date.value, from: kind.value, who: who.value, price: Math.round(n * 10000), note: note.value, main: both }); }, function (v) { if (both) { putPrice(v.row); putAsk(v.ask); } else putPrice(v); }, '記好了：' + who.value.trim() + ' ' + perPing(n * 10000) + (both ? '，專案開價也換成這個價' : ''));
   });
-  return el('div', { class: 'newprice' }, el('div', { class: 'form', style: 'margin-top:0' }, p ? '' : el('label', {}, '專案', project), el('label', {}, '誰開的', kind), el('label', {}, '日期', date), el('label', {}, '對象', who), el('label', {}, '每坪（萬）', price), el('label', { class: 'grow' }, '備註', note)), mainBox, warn, el('div', { class: 'actions' }, save, link('取消', close)));
+  return el('div', { class: 'newprice' }, el('div', { class: 'form', style: 'margin-top:0' }, p ? '' : el('label', {}, '專案', project), el('label', {}, '誰開的', kind), el('label', {}, '日期', date), el('label', {}, '對象', who), el('label', {}, '每坪（萬）', price), el('label', { class: 'grow' }, '備註', note)), diff, mainBox, warn, el('div', { class: 'actions' }, save, link('取消', close)));
 }
 /* 全部專案的開價：可以搜尋，上排選我開的或別人開的。 */
 function priceBlock() {
@@ -3357,34 +3385,58 @@ function printData(p) {
   return out;
 }
 function percent(x) { return x >= 0.9995 ? '100%' : (x * 100).toFixed(1) + '%'; }
-function printPaper(p, v, kind, withPrice, to) {
+/* list 是要印的專案 [{ p, data }]，一個以上就合印一份。price：each 各自的開價和總價、total 只印總價、none 不印。
+   合印時專案名稱是內部用的，不印，用「一、西湳北段」這樣編號。 */
+var PRINT_NO = '一二三四五';
+function printTotal(list) { return list.every(function (x) { return x.data.ask; }) ? sumOf(list, function (x) { return x.data.total; }) : 0; }
+function printJoin(list, k) { return list.map(function (x) { return x.data[k]; }).join('、').split('、').filter(function (v, i, a) { return v && a.indexOf(v) === i; }).join('、'); }
+/* 同一筆設定押到兩個專案的地，只列一次，地號合在一起 */
+function printRights(list) {
+  var out = [], at = {};
+  list.forEach(function (x) { x.data.rights.forEach(function (r) {
+    var k = [r.holder, r.type, r.amount, r.date, r.receipt].join('|');
+    if (list.length > 1 && at[k]) r.lots.forEach(function (l) { if (at[k].lots.indexOf(l) < 0) at[k].lots.push(l); });
+    else out.push(at[k] = Object.assign({}, r, { lots: r.lots.slice() }));
+  }); });
+  return list.length > 1 ? out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }) : out;
+}
+function printPaper(list, kind, price, to) {
   function lot(no) { var x = no.split('-').map(Number); return x[0] * 10000 + (x[1] || 0); }
   function item(label, value) { return el('div', {}, el('span', { text: label }), el('b', { text: value })); }
   function grid(cls, heads, rows) {
     return el('table', { class: cls }, el('thead', {}, el('tr', {}, heads.map(function (h) { return el('th', { class: h.charAt(0) === '>' ? 'n' : null, text: h.replace('>', '') }); }))),
       el('tbody', {}, rows.map(function (r) { return el('tr', {}, r.map(function (c, i) { return el('td', { class: heads[i].charAt(0) === '>' ? 'n' : null }, c); })); })));
   }
-  var who = kind === 'holder' ? printHolders(p) : null, price = withPrice && v.ask;
-  var rows = v.rows.slice().sort(function (a, b) { return a.house - b.house || (a.place < b.place ? -1 : a.place > b.place ? 1 : 0) || lot(a.no) - lot(b.no); });
+  var many = list.length > 1, v = list[0].data, land = sumOf(list, function (x) { return x.data.land; }), house = sumOf(list, function (x) { return x.data.house; }), total = printTotal(list), each = price === 'each', ones = many ? each : each && v.ask, whole = price !== 'none' && total;
   var body = [el('div', { class: 'ptop' }, el('h2', { text: '土地資料' }), el('p', {}, to ? ['提供給：' + to, el('br')] : '', '資料日期 ' + slash(v.date))),
-    el('div', { class: 'pfacts' }, item('區域', v.town), item('地段', v.section), item('待售坪數（坪）', fmt(v.land, 2)), price ? item('每坪開價（元/坪）', fmt(v.ask, 0)) : '',
-      item('土地面積（坪）', fmt(v.land, 2)), item('房屋面積（坪）', v.house ? fmt(v.house, 2) : '無'), price ? item('總價（元）', fmt(v.total, 0)) : ''),
-    v.house ? el('p', { class: 'pnote', text: '房屋面積只做記錄，不計入待售坪數。' }) : '',
-    grid('plots', ['類別', '地段／地址', '地號', '使用分區', '使用地類別', who ? '>我方持份' : '>持份', '>坪數'], rows.map(function (r) {
+    el('div', { class: 'pfacts' }, item('區域', printJoin(list, 'town')), item('地段', printJoin(list, 'section')), item(many ? '待售坪數合計（坪）' : '待售坪數（坪）', fmt(land, 2)), !many && ones ? item('每坪開價（元/坪）', fmt(v.ask, 0)) : '',
+      many ? '' : item('土地面積（坪）', fmt(land, 2)), item('房屋面積（坪）', house ? fmt(house, 2) : '無'), whole ? item('總價（元）', fmt(total, 0)) : ''),
+    house ? el('p', { class: 'pnote', text: '房屋面積只做記錄，不計入待售坪數。' }) : ''];
+  if (many) body.push(grid('sums', ['分區塊', '地段', '>坪數'].concat(ones ? ['>每坪開價（元）', '>小計（元）'] : []), list.map(function (x, i) {
+    return [PRINT_NO.charAt(i), x.data.section, fmt(x.data.land, 2)].concat(ones ? x.data.ask ? [fmt(x.data.ask, 0), fmt(x.data.total, 0)] : ['', ''] : []);
+  }).concat([[el('b', { text: '合計' }), '', el('b', { text: fmt(land, 2) })].concat(ones ? ['', el('b', { text: total ? fmt(total, 0) : '' })] : [])])));
+  list.forEach(function (one, i) {
+    var who = kind === 'holder' ? printHolders(one.p) : null;
+    var rows = one.data.rows.slice().sort(function (a, b) { return a.house - b.house || (a.place < b.place ? -1 : a.place > b.place ? 1 : 0) || lot(a.no) - lot(b.no); });
+    if (many) body.push(el('h3', { text: PRINT_NO.charAt(i) + '、' + (one.data.section || '房屋') }));
+    body.push(grid('plots', ['類別', '地段／地址', '地號', '使用分區', '使用地類別', who ? '>我方持份' : '>持份', '>坪數'], rows.map(function (r) {
       var x = who && who.rows[r.house ? r.place : r.place + '|' + r.no];
       return [r.house ? '房屋' : '土地', r.place, r.no, r.zone, r.use, who ? (x && x.all ? percent(x.mine / x.all) : '') : percent(r.share), fmt(r.held, 2)];
-    }))];
-  if (kind === 'set') body.push(el('h3', { text: '抵押設定（尚未塗銷、尚未解除）' }), v.rights.length ? grid('rights', ['權利人／擔保標的', '權利種類', '>設定金額', '設定日期', '收件字號'], v.rights.map(function (r) {
+    })));
+    if (who && many) body.push(holders(who));
+  });
+  function holders(who) { return el('div', { class: 'whole' }, el('h3', { text: '持份比（依土地面積，含股東）' }), who.list.length ? grid('holders', ['持有人', '>坪數', '>持份比'], who.list.map(function (h) { return [h.name, fmt(h.ping, 2), el('b', { text: percent(h.part) })]; })) : el('p', { text: '沒有土地。' })); }
+  if (kind === 'set') { var rights = printRights(list); body.push(el('h3', { text: '抵押設定（尚未塗銷、尚未解除）' }), rights.length ? grid('rights', ['權利人／擔保標的', '權利種類', '>設定金額', '設定日期', '收件字號'], rights.map(function (r) {
     return [[el('b', { text: r.holder }), el('div', { text: shareShow.lots(r.lots) })], r.type, fmt(r.amount, 0), slash(r.date), r.receipt];
-  })) : el('p', { text: '無設定' }));
-  if (who) body.push(el('div', { class: 'whole' }, el('h3', { text: '持份比（依土地面積，含股東）' }), who.list.length ? grid('holders', ['持有人', '>坪數', '>持份比'], who.list.map(function (h) { return [h.name, fmt(h.ping, 2), el('b', { text: percent(h.part) })]; })) : el('p', { text: '沒有土地。' })));
+  })) : el('p', { text: '無設定' })); }
+  if (kind === 'holder' && !many) body.push(holders(printHolders(list[0].p)));
   body.push(el('p', { class: 'pnote', text: '僅供參考，實際以地政機關最新謄本為準。' }));
   // 外面這層表格的頭尾是每一頁的上下留白：頁邊設成 0，瀏覽器才不會自己印上網址和日期
   return el('table', { class: 'paper' }, el('thead', {}, el('tr', {}, el('td', {}))), el('tfoot', {}, el('tr', {}, el('td', {}))), el('tbody', {}, el('tr', {}, el('td', {}, body))));
 }
-function printName(v, kind) {
-  var place = v.section.length > 20 ? v.section.split('、')[0] + '等' : v.section, k = PRINT_KINDS.filter(function (x) { return x[0] === kind; })[0][1];
-  return ['土地資料', v.town.split('、')[0] + place, k, v.date].join('_').replace(/[\\/:*?"<>|\s]+/g, '');
+function printName(list, kind) {
+  var v = list[0].data, place = v.section.length > 20 ? v.section.split('、')[0] + '等' : v.section, k = PRINT_KINDS.filter(function (x) { return x[0] === kind; })[0][1];
+  return ['土地資料', v.town.split('、')[0] + place + (list.length > 1 ? '等' + list.length + '區合印' : ''), k, v.date].join('_').replace(/[\\/:*?"<>|\s]+/g, '');
 }
 /* ---------- 附在後面的地籍圖 ---------- */
 /* 地籍圖謄本的頁尾有申領人的全名和查驗碼，QR 碼掃了也能查到原檔，要給外人的不能有。
@@ -3446,68 +3498,89 @@ function pickMaps(p, maps) {
 /* 直的 A4 照原本大小，圖上的比例尺才會準；其他的縮到一頁放得下 */
 function mapPaper(pic) { return el('div', { class: 'pmap' }, el('img', { src: pic.src, alt: '地籍圖', class: Math.abs(pic.h / pic.w - 297 / 210) < 0.01 ? null : 'fit' })); }
 function showPrint(id) {
-  var p = DB.project[id];
-  if (!p) { go({ name: 'projects' }); return; }
-  var mem = seen(), kind = mem.kind || 'sale', data = printData(p), fail = '', to = el('input', { type: 'text', maxlength: 40, placeholder: '可以不填，例如：王先生' }), price = el('input', { type: 'checkbox' }), pick = el('div', {}), warn = el('p', { class: 'warn', role: 'status' }), mapBox = el('div', {}), maps = [], mapsReady = !p.lands.length, got = {}, withMap = el('input', { type: 'checkbox' }), mapText = el('span', { text: '附上地籍圖' }), sheet = el('div', { class: 'sheet' });
+  var first = DB.project[id];
+  if (!first) { go({ name: 'projects' }); return; }
+  var mem = seen(), keep = mem.keep || {}, kind = mem.kind || 'sale'; mem.keep = null; mem.more = mem.more || []; mem.maps = mem.maps || {};
+  // 要印的專案。maps 是可以附的地籍圖，none 是沒有圖的原因
+  var list = [first].concat(mem.more.map(function (n) { return DB.project[n]; })).map(function (p) { return { p: p, data: printData(p), maps: [], ready: !p.lands.length, none: p.lands.length ? '' : '沒有土地，不附地籍圖', fail: '' }; }), many = list.length > 1;
+  var to = el('input', { type: 'text', maxlength: 40, placeholder: '可以不填，例如：王先生' }), price = el('input', { type: 'checkbox' }), only = el('input', { type: 'checkbox' }), pick = el('div', {}), warn = el('p', { class: 'warn', role: 'status' }), mapBox = el('div', {}), got = {}, withMap = el('input', { type: 'checkbox' }), mapText = el('span', { text: '附上地籍圖' }), sheet = el('div', { class: 'sheet' });
   var btn = el('button', { type: 'button', class: 'go', text: '列印或存成 PDF' }), ask = el('span', { text: '印出開價和總價' });
-  if (mem.keepTo) { to.value = mem.keepTo; mem.keepTo = ''; }   // 在這裡改完開價會重畫，填好的對象留著
-  price.checked = true; withMap.checked = mem.withMap !== false;
-  function chosen() { return withMap.checked ? maps.filter(function (m) { return mem.maps[m.key]; }) : []; }
-  function mapSheets() { return [].concat.apply([], chosen().map(function (m) { return got[m.key] && got[m.key].pages ? got[m.key].pages.map(mapPaper) : []; })); }
+  // 改開價、加專案都會重畫，填好的留著
+  to.value = keep.to || ''; price.checked = keep.price !== false; only.checked = keep.only === true; withMap.checked = mem.withMap !== false;
+  function hold() { mem.keep = { to: to.value, price: price.disabled ? undefined : price.checked, only: only.checked }; }
+  function change(more) { if (busy) return; hold(); mem.more = more; view.scroll = window.scrollY; draw(); }
+  function mode() { return !price.checked ? 'none' : many && only.checked ? 'total' : 'each'; }
+  function paper() { return printPaper(list, kind, mode(), to.value.trim()); }
+  function allMaps() { return [].concat.apply([], list.map(function (x) { return x.maps.map(function (m) { return { p: x.p, m: m, key: x.p.id + '|' + m.key, on: mem.maps[x.p.id] }; }); })); }
+  function chosen() { return withMap.checked ? allMaps().filter(function (u) { return u.on[u.m.key]; }) : []; }
+  function mapSheets() { return [].concat.apply([], chosen().map(function (u) { return got[u.key] && got[u.key].pages ? got[u.key].pages.map(mapPaper) : []; })); }
   /* 勾到的才讀。讀到一半不能印，不然會少一張；讀不到的講清楚，其他的照樣可以印。 */
   function paintMaps() {
-    var use = chosen(), wait = false;
+    var use = chosen(), wait = false, all = allMaps(), ready = list.every(function (x) { return x.ready; });
     mapBox.textContent = '';
-    if (withMap.checked && maps.length > 1) mapBox.append(el('div', { class: 'form', style: 'margin-top:0' }, maps.map(function (m) {
-      var tick = el('input', { type: 'checkbox' }); tick.checked = !!mem.maps[m.key];
-      tick.addEventListener('change', function () { mem.maps[m.key] = tick.checked; paint(); });
-      return el('label', { class: 'tick' }, tick, ' ', el('span', { text: m.name.replace(/\.\w+$/, '') }));
+    if (withMap.checked && all.length > 1) mapBox.append(el('div', { class: 'form', style: 'margin-top:0' }, all.map(function (u) {
+      var tick = el('input', { type: 'checkbox' }); tick.checked = !!u.on[u.m.key];
+      tick.addEventListener('change', function () { u.on[u.m.key] = tick.checked; paint(); });
+      return el('label', { class: 'tick' }, tick, ' ', el('span', { text: u.m.name.replace(/\.\w+$/, '') }));
     })));
-    use.forEach(function (m) {
-      var g = got[m.key];
-      if (!g) { wait = true; got[m.key] = 'wait'; mapPages(p.id, m).then(function (v) { got[m.key] = v; }, function (e) { got[m.key] = { error: reason(e) }; }).then(function () { if (btn.isConnected) paint(); }); }
+    if (withMap.checked && many) list.forEach(function (x) { if (x.none && all.length) mapBox.append(el('p', { class: 'small', text: x.p.title + '：' + x.none })); });
+    use.forEach(function (u) {
+      var g = got[u.key];
+      if (!g) { wait = true; got[u.key] = 'wait'; mapPages(u.p.id, u.m).then(function (v) { got[u.key] = v; }, function (e) { got[u.key] = { error: reason(e) }; }).then(function () { if (btn.isConnected) paint(); }); }
       else if (g === 'wait') wait = true;
-      else if (g.error) mapBox.append(el('p', { class: 'warn', role: 'alert' }, '這張地籍圖讀不到，不會印出來：' + m.name + '。' + g.error + ' ', link('再試一次', function () { delete got[m.key]; paint(); })));
-      else if (g.unsure) mapBox.append(el('p', { class: 'warn', role: 'status', text: '「' + m.name + '」是掃描檔，沒辦法自動遮掉姓名。請往下看過圖上沒有不該給的內容再印。' }));
+      else if (g.error) mapBox.append(el('p', { class: 'warn', role: 'alert' }, '這張地籍圖讀不到，不會印出來：' + u.m.name + '。' + g.error + ' ', link('再試一次', function () { delete got[u.key]; paint(); })));
+      else if (g.unsure) mapBox.append(el('p', { class: 'warn', role: 'status', text: '「' + u.m.name + '」是掃描檔，沒辦法自動遮掉姓名。請往下看過圖上沒有不該給的內容再印。' }));
     });
-    if (withMap.checked && !mapsReady || wait) mapBox.append(el('p', { class: 'small', role: 'status', text: '地籍圖讀取中…' }));
-    return wait || withMap.checked && !mapsReady;
+    if (withMap.checked && !ready || wait) mapBox.append(el('p', { class: 'small', role: 'status', text: '地籍圖讀取中…' }));
+    return wait || withMap.checked && !ready;
   }
   function paint() {
     pick.textContent = '';
     pick.append(el('div', { class: 'picks three', role: 'group', 'aria-label': '哪一種報表' }, PRINT_KINDS.map(function (k) { return el('button', { type: 'button', 'aria-pressed': String(k[0] === kind), text: k[1], on: { click: function () { kind = mem.kind = k[0]; paint(); } } }); })), el('p', { class: 'small', text: PRINT_KINDS.filter(function (k) { return k[0] === kind; })[0][2] }));
     warn.hidden = kind !== 'holder'; warn.textContent = '這一版有股東姓名，請只給股東。';
-    var wait = kind === 'set' && !data.rights;
+    onlyBox.hidden = !many || !price.checked;
+    var wait = kind === 'set' && list.some(function (x) { return !x.data.rights; }), fail = list.map(function (x) { return x.fail; }).filter(Boolean)[0];
     btn.disabled = paintMaps() || wait; sheet.textContent = '';
     if (wait) { sheet.append(el('p', { class: fail ? 'warn' : null, role: fail ? 'alert' : 'status', text: fail || '抵押設定讀取中…' })); return; }
-    sheet.append(printPaper(p, data, kind, price.checked, to.value.trim())); mapSheets().forEach(function (x) { sheet.append(x); }); fit();
+    sheet.append(paper()); mapSheets().forEach(function (x) { sheet.append(x); }); fit();
   }
   /* 手機螢幕比 A4 窄，整張縮小，看到的就是印出來的 */
   function fit() { [].forEach.call(sheet.children, function (x) { if (x.tagName !== 'P') x.style.zoom = Math.min(1, sheet.clientWidth / 794); }); }
   btn.addEventListener('click', async function () {
-    var old = document.title, out = el('div', { id: 'printing' }, printPaper(p, data, kind, price.checked, to.value.trim()), mapSheets());
+    var old = document.title, out = el('div', { id: 'printing' }, paper(), mapSheets());
     btn.disabled = true; document.body.append(out);
     // 圖還沒解開就印會是空白頁
     await Promise.all([].map.call(out.querySelectorAll('img'), function (i) { return i.decode().catch(function () {}); }));
-    btn.disabled = false; document.title = printName(data, kind);
+    btn.disabled = false; document.title = printName(list, kind);
     window.addEventListener('afterprint', function () { out.remove(); document.title = old; }, { once: true });
     window.print();
   });
-  to.addEventListener('input', paint); price.addEventListener('change', paint); withMap.addEventListener('change', function () { mem.withMap = withMap.checked; paint(); });
+  to.addEventListener('input', paint); price.addEventListener('change', paint); only.addEventListener('change', paint); withMap.addEventListener('change', function () { mem.withMap = withMap.checked; paint(); });
   new ResizeObserver(fit).observe(sheet);
-  main.append(link('回專案', function () { go({ name: 'project', id: p.id }); }), el('h1', { text: '列印、做成 PDF', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: p.title }), pick,
-    el('div', { class: 'form', style: 'align-items:flex-end;margin-top:0' }, el('label', { class: 'grow' }, '提供給', to), el('label', { class: 'tick' }, price, ' ', ask), el('label', { class: 'tick' }, withMap, ' ', mapText), btn), askLine(p, function () { mem.keepTo = to.value; }), mapBox, warn,
+  var add = el('select', {}, el('option', { value: '', text: '加入另一個專案，合印一份' }), DB.projects.filter(function (x) { return x.lands.length && !list.some(function (y) { return y.p === x; }); }).map(function (x) { return el('option', { value: String(x.id), text: x.title }); }));
+  add.addEventListener('change', function () { if (add.value) change(mem.more.concat(Number(add.value))); });
+  var onlyBox = el('label', { class: 'tick' }, only, ' ', el('span', { text: '只印總價，不印各自的開價' })), lack = list.filter(function (x) { return !x.data.ask; });
+  main.append(link('回專案', function () { go({ name: 'project', id: first.id }); }), el('h1', { text: '列印、做成 PDF', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: list.map(function (x) { return x.p.title; }).join('、') }), pick,
+    el('div', { class: 'form', style: 'align-items:flex-end;margin-top:0' }, el('label', { class: 'grow' }, '提供給', to), el('label', { class: 'tick' }, price, ' ', ask), onlyBox, el('label', { class: 'tick' }, withMap, ' ', mapText), btn),
+    el('div', {}, list.map(function (x) { return many ? el('div', { class: 'printone' }, el('b', { text: x.p.title }), askLine(x.p, hold), x.p === first ? '' : link('拿掉', function () { change(mem.more.filter(function (n) { return n !== x.p.id; })); })) : askLine(x.p, hold); })),
+    list.length < PRINT_NO.length ? el('div', { class: 'form printadd', style: 'margin-top:0' }, el('label', {}, '兩個專案一起賣', add)) : '',
+    many && lack.length && lack.length < list.length ? el('p', { class: 'warn', role: 'status', text: lack.map(function (x) { return x.p.title; }).join('、') + ' 還沒填開價，所以沒有總價。' }) : '', mapBox, warn,
     el('p', { class: 'small', text: '要傳給人：按下去後，「目的地」選「另存為 PDF」，再用 LINE 或信件傳。手機在列印畫面按分享，也能傳 PDF。' }), sheet);
-  if (!data.ask) { price.checked = false; price.disabled = true; ask.textContent = '這個專案沒填開價，所以不印價錢'; }
-  function noMap(text) { maps = []; mapsReady = true; withMap.checked = false; withMap.disabled = true; mapText.textContent = text; }
-  if (!p.lands.length) noMap('沒有土地，不附地籍圖');
-  else mapsOf(p).then(function (d) {
-    // 註記一類的不給外人
-    maps = d.maps.filter(function (m) { return !/一類/.test(m.name); }); mapsReady = true; mem.maps = mem.maps || pickMaps(p, maps);
-    if (!maps.length) noMap(d.warn ? '地籍圖這次沒讀到，請重新整理' : d.maps.length ? '地籍圖都是一類的，不附' : '雲端還沒有這個專案的地籍圖');
-  }, function (e) { noMap('地籍圖沒讀到：' + reason(e)); }).then(function () { if (sheet.isConnected) paint(); });
-  paint();
-  if (!data.rights) server('previewShare', { project: p.id, name: '列印', kind: '含開價和抵押', until: data.date }).then(function (v) { data.rights = v.rights; }, function (e) { fail = '抵押設定讀不到：' + reason(e); }).then(function () { if (sheet.isConnected && kind === 'set') paint(); });
+  if (lack.length === list.length) { price.checked = false; price.disabled = true; ask.textContent = many ? '這些專案都沒填開價，所以不印價錢' : '這個專案沒填開價，所以不印價錢'; }
+  else if (lack.length) { only.checked = false; only.disabled = true; }
+  /* 全部都沒有圖才關掉「附上地籍圖」 */
+  function mapsDone() {
+    if (list.every(function (x) { return x.ready && !x.maps.length; })) { withMap.checked = false; withMap.disabled = true; mapText.textContent = many ? '這幾個專案都沒有地籍圖可以附' : first.lands.length ? list[0].none : '沒有土地，不附地籍圖'; }
+  }
+  list.forEach(function (x) {
+    if (!x.ready) mapsOf(x.p).then(function (d) {
+      // 註記一類的不給外人
+      var maps = d.maps.filter(function (m) { return !/一類/.test(m.name); }); mem.maps[x.p.id] = mem.maps[x.p.id] || pickMaps(x.p, maps); x.maps = maps;
+      if (!maps.length) x.none = d.warn ? '地籍圖這次沒讀到，請重新整理' : d.maps.length ? '地籍圖都是一類的，不附' : '雲端還沒有這個專案的地籍圖';
+    }, function (e) { x.none = '地籍圖沒讀到：' + reason(e); }).then(function () { x.ready = true; mapsDone(); if (sheet.isConnected) paint(); });
+    if (!x.data.rights) server('previewShare', { project: x.p.id, name: '列印', kind: '含開價和抵押', until: x.data.date }).then(function (v) { x.data.rights = v.rights; }, function (e) { x.fail = '抵押設定讀不到：' + reason(e); }).then(function () { if (sheet.isConnected && kind === 'set') paint(); });
+  });
+  mapsDone(); paint();
 }
 /* ---------- 成本明細：左欄選專案，右邊是總成本和每一種費用 ---------- */
 /* 總成本是帳上記的全部，房屋也算。專案損益只算土地，有些合約價查不到的還會改用估計，兩邊不同時在畫面上講清楚。
