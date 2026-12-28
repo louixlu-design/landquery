@@ -90,7 +90,7 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 /* 清單的一列 */
 .prow { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 8px 4px; border: 0; border-top: 1px solid #E6EAE7; background: none; text-align: left; cursor: pointer; } .prow:first-child { border-top: 0; } .prow:hover { background: #F8FAF8; }
 .prow b { font-size: 16px; } .prow .hint { display: flex; flex: none; gap: 14px; margin-left: auto; font-size: 14px; color: #53605A; font-variant-numeric: tabular-nums; } .prow::after { content: '›'; color: #1B5B47; font-size: 20px; }
-.state { margin: 0; color: #53605A; } .state .link { margin-left: 8px; } .newprice { margin: 8px 0 20px; padding: 16px; background: #F4F7F5; border-radius: 6px; }
+.state { margin: 0; color: #53605A; } .state .link { margin-left: 8px; } .askline .bare .link { margin-left: 0; } .askmain:not([hidden]) { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; } .askmain input { flex: none; width: 20px; height: 20px; margin: 0; } .newprice { margin: 8px 0 20px; padding: 16px; background: #F4F7F5; border-radius: 6px; }
 .inside { display: flex; justify-content: space-between; gap: 12px; } .inside + h2 { margin: 8px 0 0; font-size: 19px; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 14px; color: #53605A; } .pager .go { margin: 0; } .pager .go:disabled { opacity: .4; cursor: default; }
 .pager + .fold { margin-top: 16px; }
