@@ -3418,7 +3418,7 @@ function printPaper(list, kind, price, to) {
   function item(label, value) { return el('div', {}, el('span', { text: label }), el('b', { text: value })); }
   function grid(cls, heads, rows) {
     return el('table', { class: cls }, el('thead', {}, el('tr', {}, heads.map(function (h) { return el('th', { class: h.charAt(0) === '>' ? 'n' : null, text: h.replace('>', '') }); }))),
-      el('tbody', {}, rows.map(function (r) { return el('tr', {}, r.map(function (c, i) { return el('td', { class: heads[i].charAt(0) === '>' ? 'n' : null }, c); })); })));
+      el('tbody', {}, rows.map(function (r) { return el('tr', {}, r.map(function (c, i) { return c === null ? '' : el('td', { class: heads[i].charAt(0) === '>' ? 'n' : null, colspan: r[i + 1] === null ? 2 : null }, c); })); })));
   }
   var many = list.length > 1, v = list[0].data, land = sumOf(list, function (x) { return x.data.land; }), house = sumOf(list, function (x) { return x.data.house; }), total = printTotal(list), each = price === 'each', ones = many ? each : each && v.ask, whole = price !== 'none' && total;
   var body = [el('div', { class: 'ptop' }, el('h2', { text: '土地資料' }), el('p', {}, to ? ['提供給：' + to, el('br')] : '', '資料日期 ' + slash(v.date))),
@@ -3432,13 +3432,14 @@ function printPaper(list, kind, price, to) {
     var who = kind === 'holder' ? printHolders(one.p) : null;
     var rows = one.data.rows.slice().sort(function (a, b) { return a.house - b.house || (a.place < b.place ? -1 : a.place > b.place ? 1 : 0) || lot(a.no) - lot(b.no); });
     if (many) body.push(el('h3', { text: PRINT_NO.charAt(i) + '、' + (one.data.section || '房屋') }));
-    body.push(grid('plots', ['類別', '地段／地址', '地號', '使用分區', '使用地類別', who ? '>我方持份' : '>持份', '>坪數'], rows.map(function (r) {
+    // 合印時每張表用同一組欄寬，上下才對得齊；房屋沒有地號，地址跨到那一欄
+    body.push(grid(many ? 'plots same' : 'plots', ['類別', '地段／地址', '地號', '使用分區', '使用地類別', who ? '>我方持份' : '>持份', '>坪數'], rows.map(function (r) {
       var x = who && who.rows[r.house ? r.place : r.place + '|' + r.no];
-      return [r.house ? '房屋' : '土地', r.place, r.no, r.zone, r.use, who ? (x && x.all ? percent(x.mine / x.all) : '') : percent(r.share), fmt(r.held, 2)];
+      return [r.house ? '房屋' : '土地', r.place, many && r.house && !r.no ? null : r.no, r.zone, r.use, who ? (x && x.all ? percent(x.mine / x.all) : '') : percent(r.share), fmt(r.held, 2)];
     })));
     if (who && many) body.push(holders(who));
   });
-  function holders(who) { return el('div', { class: 'whole' }, el('h3', { text: '持份比（依土地面積，含股東）' }), who.list.length ? grid('holders', ['持有人', '>坪數', '>持份比'], who.list.map(function (h) { return [h.name, fmt(h.ping, 2), el('b', { text: percent(h.part) })]; })) : el('p', { text: '沒有土地。' })); }
+  function holders(who) { return el('div', { class: 'whole' }, el('h3', { text: '持份比（依土地面積，含股東）' }), who.list.length ? grid(many ? 'holders same' : 'holders', ['持有人', '>坪數', '>持份比'], who.list.map(function (h) { return [h.name, fmt(h.ping, 2), el('b', { text: percent(h.part) })]; })) : el('p', { text: '沒有土地。' })); }
   if (kind === 'set') { var rights = printRights(list); body.push(el('h3', { text: '抵押設定（尚未塗銷、尚未解除）' }), rights.length ? grid('rights', ['權利人／擔保標的', '權利種類', '>設定金額', '設定日期', '收件字號'], rights.map(function (r) {
     return [[el('b', { text: r.holder }), el('div', { text: shareShow.lots(r.lots) })], r.type, fmt(r.amount, 0), slash(r.date), r.receipt];
   })) : el('p', { text: '無設定' })); }
