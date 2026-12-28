@@ -746,7 +746,7 @@ function showProject(id) {
   lastProject(p.id);
   var mine = heldIn(p), body = projectFrame(p, ''), land = p.lands.reduce(function (s, a) { return s + mine(a); }, 0), files = DB.docs.filter(function (d) { return d.project === p.id && d.state !== '已移除'; }), todo = projectTodo(p), more = projectMore(p);
   function fact2(label, value) { return el('span', {}, el('i', { text: label }), el('b', { text: value })); }
-  body.append(el('div', { class: 'ttl' }, el('h2', { text: p.title }), VIEWS.print && allowed('print') ? link('列印、做成 PDF', function () { go({ name: 'print', id: p.id }); }) : '', stateLine(p)),
+  body.append(el('div', { class: 'ttl' }, el('h2', { text: p.title }), VIEWS.print && allowed('print') ? link(typeof makePdf === 'function' ? '列印、分享 PDF' : '列印、做成 PDF', function () { go({ name: 'print', id: p.id }); }) : '', stateLine(p)),
     p.lands.length ? el('div', { class: 'stats2' }, fact2('土地', p.lands.length + ' 筆'), fact2('持有', ping(land) + ' 坪'), fact2('分區', zoneText(p, mine)), fact2('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填')) : '', askLine(p));
   var tabs = [DB.can.todo && ['todo', '待辦', DB.todoError ? undefined : todo.jobs.length, function () { return todoPart(p, todo); }],
     ['land', p.lands.length || !p.assets.length ? '土地' : '房屋', p.lands.length || p.assets.length, function () { return landPart(p, mine); }],
@@ -802,7 +802,7 @@ function docPart(p, files) {
     p.folder ? el('p', {}, el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(p.folder)), target: '_blank', rel: 'noopener', text: '打開雲端資料夾' })) : ''];
 }
 function projectMore(p) {
-  return [DB.can.fin ? projectMoney(p) : '', projectNotes(p), DB.can.share ? fold('對外分享', '給仲介或銀行的網址', function () { return shareBox(p); }) : ''].flat().filter(Boolean);
+  return [DB.can.fin ? projectMoney(p) : '', projectNotes(p), DB.can.share ? fold('對外分享', '給仲介或銀行的網址', function () { return typeof sendsFold === 'function' ? [sendsFold(p), shareBox(p)] : shareBox(p); }) : ''].flat().filter(Boolean);
 }
 
 /* ---------- 月報（以前叫資產負債） ---------- */
@@ -1130,6 +1130,7 @@ function shareBox(p, loaded) {
     rowsBox.append(on.length ? pages(on.length, 5, 'share', function (n) { return on.slice(0, n).map(card); }) : el('p', { text: '目前沒有開放中的網址。' }));
     if (off.length) rowsBox.append(fold('已停用或到期', off.length + ' 個', function () { return pages(off.length, 5, 'shareoff', function (n) { return off.slice(0, n).map(card); }); }, { free: true }));
   }
+  if (typeof sendsFold === 'function') box.append(p ? el('h2', { text: '會跟著變的網址' }) : '', el('p', { class: 'small', text: '之後改開價、改資料，對方看到的也會跟著變。要給固定的內容，用專案的「列印、分享 PDF」。' }));
   if (p) box.append(el('p', { class: 'small', text: '拿到網址的人不用登入就能看這個專案的土地資料，看不到完整姓名、成本、借款餘額和其他專案。停用或到期後就打不開。' }));
   box.append(rowsBox);
   if (p) box.append(shareForm(p, run, async function () { await load(); say('網址做好了。點開「給誰」那一列，按「複製網址」貼給對方。', 'good'); }));
@@ -1142,7 +1143,8 @@ function slash(t) { return String(t).replace(/-/g, '/'); }
 function soon(r) { return new Date(r.until + 'T23:59:59') - new Date() < 7 * 864e5; }
 function showShares() {
   var stats = el('div', { class: 'stats' });
-  main.append(el('h1', { text: '對外分享' }), stats, shareBox(null, function (rows) {
+  if (typeof sendsFold === 'function') main.append(el('h1', { text: '對外分享' }), sendsFold(null), el('h2', { style: 'margin-top:28px', text: '會跟著變的網址' })); else main.append(el('h1', { text: '對外分享' }));
+  main.append(stats, shareBox(null, function (rows) {
     var on = rows.filter(function (r) { return r.state === '分享中'; });
     stats.textContent = '';
     stats.append(stat('開放中', on.length + ' 個'), stat('沒開過', on.filter(function (r) { return !r.opens.length; }).length + ' 個'), stat('7 天內到期', on.filter(soon).length + ' 個'));
@@ -3448,7 +3450,8 @@ function printPaper(list, kind, price, to) {
   // 外面這層表格的頭尾是每一頁的上下留白：頁邊設成 0，瀏覽器才不會自己印上網址和日期
   return el('table', { class: 'paper' }, el('thead', {}, el('tr', {}, el('td', {}))), el('tfoot', {}, el('tr', {}, el('td', {}))), el('tbody', {}, el('tr', {}, el('td', {}, body))));
 }
-function printName(list, kind) {
+function printName(list, kind, to, shorts) {
+  if (typeof sendName === 'function') return sendName(list, kind, to, shorts);
   var v = list[0].data, place = v.section.length > 20 ? v.section.split('、')[0] + '等' : v.section, k = PRINT_KINDS.filter(function (x) { return x[0] === kind; })[0][1];
   return ['土地資料', v.town.split('、')[0] + place + (list.length > 1 ? '等' + list.length + '區合印' : ''), k, v.date].join('_').replace(/[\\/:*?"<>|\s]+/g, '');
 }
@@ -3518,10 +3521,10 @@ function showPrint(id) {
   // 要印的專案。maps 是可以附的地籍圖，none 是沒有圖的原因
   var list = [first].concat(mem.more.map(function (n) { return DB.project[n]; })).map(function (p) { return { p: p, data: printData(p), maps: [], ready: !p.lands.length, none: p.lands.length ? '' : '沒有土地，不附地籍圖', fail: '' }; }), many = list.length > 1;
   var to = el('input', { type: 'text', maxlength: 40, placeholder: '可以不填，例如：王先生' }), price = el('input', { type: 'checkbox' }), only = el('input', { type: 'checkbox' }), pick = el('div', {}), warn = el('p', { class: 'warn', role: 'status' }), mapBox = el('div', {}), got = {}, withMap = el('input', { type: 'checkbox' }), mapText = el('span', { text: '附上地籍圖' }), sheet = el('div', { class: 'sheet' });
-  var btn = el('button', { type: 'button', class: 'go', text: '列印或存成 PDF' }), ask = el('span', { text: '印出開價和總價' });
+  var btn = el('button', { type: 'button', class: 'go', text: '列印或存成 PDF' }), share = null, name = null, shorts = {}, sent = el('div', {}), ask = el('span', { text: '印出開價和總價' });
   // 改開價、加專案都會重畫，填好的留著
   to.value = keep.to || ''; price.checked = keep.price !== false; only.checked = keep.only === true; withMap.checked = mem.withMap !== false;
-  function hold() { mem.keep = { to: to.value, price: price.disabled ? undefined : price.checked, only: only.checked }; }
+  function hold() { mem.keep = { to: to.value, price: price.disabled ? undefined : price.checked, only: only.checked, record: record.checked }; }
   mem.hold = hold;   // 復原是在重畫之後才按，要記的是那時候畫面上的
   function change(more, text) { if (busy) return; var was = mem.more; hold(); mem.more = more; view.scroll = window.scrollY; draw(); toast(text, function () { mem.hold(); mem.more = was; view.scroll = window.scrollY; draw(); toast('復原了'); }); }
   function mode() { return !price.checked ? 'none' : many && only.checked ? 'total' : 'each'; }
@@ -3550,12 +3553,14 @@ function showPrint(id) {
     return wait || withMap.checked && !ready;
   }
   function paint() {
+    sent.textContent = '';   // 內容改了，剛才存的那份就不是現在這份
+    if (name) name.say(printName(list, kind, to.value, shorts.at));
     pick.textContent = '';
     pick.append(el('div', { class: 'picks three', role: 'group', 'aria-label': '哪一種報表' }, PRINT_KINDS.map(function (k) { return el('button', { type: 'button', 'aria-pressed': String(k[0] === kind), text: k[1], on: { click: function () { kind = mem.kind = k[0]; paint(); } } }); })), el('p', { class: 'small', text: PRINT_KINDS.filter(function (k) { return k[0] === kind; })[0][2] }));
     warn.hidden = kind !== 'holder'; warn.textContent = '這一版有股東姓名，請只給股東。';
     onlyBox.hidden = !many || !price.checked;
     var wait = kind === 'set' && list.some(function (x) { return !x.data.rights; }), fail = list.map(function (x) { return x.fail; }).filter(Boolean)[0];
-    btn.disabled = paintMaps() || wait; sheet.textContent = '';
+    btn.disabled = paintMaps() || wait; if (share) { share.disabled = btn.disabled || !shorts.ready || !list.every(function (x) { return x.ready; }); paintRecord(); } sheet.textContent = '';
     if (wait) { sheet.append(el('p', { class: fail ? 'warn' : null, role: fail ? 'alert' : 'status', text: fail || '抵押設定讀取中…' })); return; }
     sheet.append(paper()); mapSheets().forEach(function (x) { sheet.append(x); }); fit();
   }
@@ -3566,21 +3571,45 @@ function showPrint(id) {
     btn.disabled = true; document.body.append(out);
     // 圖還沒解開就印會是空白頁
     await Promise.all([].map.call(out.querySelectorAll('img'), function (i) { return i.decode().catch(function () {}); }));
-    btn.disabled = false; document.title = printName(list, kind);
+    btn.disabled = false; document.title = printName(list, kind, to.value, shorts.at);
     window.addEventListener('afterprint', function () { out.remove(); document.title = old; }, { once: true });
     window.print();
   });
+  /* 分享：做成 PDF、存雲端，再選複製網址或傳檔案 */
+  var record = el('input', { type: 'checkbox' }), recordText = el('span', {}), recordBox = el('label', { class: 'tick' }, record, ' ', recordText);
+  record.checked = keep.record !== false;
+  function asked() { return DB.can.price && !DB.priceError && kind !== 'holder' && mode() !== 'none' && list.some(function (x) { return x.data.ask; }); }
+  function paintRecord() { recordBox.hidden = !asked(); record.disabled = !to.value.trim(); recordText.textContent = record.disabled ? '填了「提供給」，才能順便記進開價紀錄' : '分享時順便記進開價紀錄'; }
+  if (typeof makePdf === 'function') {
+    btn.className = 'go line'; share = el('button', { type: 'button', class: 'go', text: '分享' });
+    name = nameLine(first, function () { return shorts.at; }, paint); shorts = { at: {}, ready: false };
+    loadShorts().catch(function () { return {}; }).then(function (v) { shorts = { at: v, ready: true }; if (sheet.isConnected) paint(); });
+    share.addEventListener('click', async function () {
+      if (share.disabled || busy) return;
+      var file = printName(list, kind, to.value, shorts.at), now = kind, how = mode(), input = { name: file + '.pdf', kind: PRINT_KINDS.filter(function (k) { return k[0] === kind; })[0][1], who: to.value.trim(), record: asked() && record.checked && !record.disabled, only: how === 'total',
+        items: list.map(function (x) { return { project: x.p.id, price: how === 'none' ? 0 : x.data.ask || 0 }; }) }, page = paper(), maps = mapSheets(), scan = chosen().some(function (u) { return got[u.key] && got[u.key].unsure; });
+      busy = true; share.disabled = btn.disabled = true; sent.textContent = ''; main.inert = true; share.textContent = '做 PDF 中…';
+      try {
+        var blob = await makePdf(page, maps); share.textContent = '存到雲端…';
+        input.base64 = await base64Of(blob);
+        var r = await server('savePdf', input);
+        r.name = r.name.replace(/\.pdf$/, '') + '.pdf'; r.prices.forEach(putPrice);
+        sent.append(sentBox(r, blob, now, scan)); sent.scrollIntoView({ block: 'nearest' }); share.textContent = '分享';
+      } catch (e) { sent.append(el('p', { class: 'warn', role: 'alert', text: '沒有存成功：' + reason(e) })); share.textContent = '分享'; share.disabled = false; }
+      main.inert = false; busy = false; btn.disabled = false;
+    });
+  }
   to.addEventListener('input', paint); price.addEventListener('change', paint); only.addEventListener('change', paint); withMap.addEventListener('change', function () { mem.withMap = withMap.checked; paint(); });
   new ResizeObserver(fit).observe(sheet);
   var add = el('select', {}, el('option', { value: '', text: '加入另一個專案，合印一份' }), DB.projects.filter(function (x) { return x.lands.length && !list.some(function (y) { return y.p === x; }); }).map(function (x) { return el('option', { value: String(x.id), text: x.title }); }));
   add.addEventListener('change', function () { if (add.value) change(mem.more.concat(Number(add.value)), '加入了 ' + DB.project[add.value].title); });
   var onlyBox = el('label', { class: 'tick' }, only, ' ', el('span', { text: '只印總價，不印各自的開價' })), lack = list.filter(function (x) { return !x.data.ask; });
-  main.append(link('回專案', function () { go({ name: 'project', id: first.id }); }), el('h1', { text: '列印、做成 PDF', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: list.map(function (x) { return x.p.title; }).join('、') }), pick,
-    el('div', { class: 'form', style: 'align-items:flex-end;margin-top:0' }, el('label', { class: 'grow' }, '提供給', to), el('label', { class: 'tick' }, price, ' ', ask), onlyBox, el('label', { class: 'tick' }, withMap, ' ', mapText), btn),
+  main.append(link('回專案', function () { go({ name: 'project', id: first.id }); }), el('h1', { text: share ? '列印、分享 PDF' : '列印、做成 PDF', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: list.map(function (x) { return x.p.title; }).join('、') }), pick,
+    el('div', { class: 'form', style: 'align-items:flex-end;margin-top:0' }, el('label', { class: 'grow' }, '提供給', to), el('label', { class: 'tick' }, price, ' ', ask), onlyBox, el('label', { class: 'tick' }, withMap, ' ', mapText), share ? recordBox : '', share || '', btn), name ? name.box : '', sent,
     el('div', {}, list.map(function (x) { return many ? el('div', { class: 'printone' }, el('b', { text: x.p.title }), x.p === first ? '' : el('button', { type: 'button', class: 'askno', text: '移除', 'aria-label': '移除 ' + x.p.title, on: { click: function () { change(mem.more.filter(function (n) { return n !== x.p.id; }), '移除了 ' + x.p.title); } } }), askLine(x.p, hold)) : askLine(x.p, hold); })),
     list.length < PRINT_NO.length ? el('div', { class: 'form printadd', style: 'margin-top:0' }, el('label', {}, '兩個專案一起賣', add)) : '',
     many && lack.length && lack.length < list.length ? el('p', { class: 'warn', role: 'status', text: lack.map(function (x) { return x.p.title; }).join('、') + ' 還沒填開價，所以沒有總價。' }) : '', mapBox, warn,
-    el('p', { class: 'small', text: '要傳給人：按下去後，「目的地」選「另存為 PDF」，再用 LINE 或信件傳。手機在列印畫面按分享，也能傳 PDF。' }), sheet);
+    el('p', { class: 'small', text: share ? '按「分享」會存一份到雲端，再選要給網址還是傳檔案。要印在紙上，按「列印或存成 PDF」。' : '要傳給人：按下去後，「目的地」選「另存為 PDF」，再用 LINE 或信件傳。手機在列印畫面按分享，也能傳 PDF。' }), sheet);
   if (lack.length === list.length) { price.checked = false; price.disabled = true; ask.textContent = many ? '這些專案都沒填開價，所以不印價錢' : '這個專案沒填開價，所以不印價錢'; }
   else if (lack.length) { only.checked = false; only.disabled = true; }
   /* 全部都沒有圖才關掉「附上地籍圖」 */
@@ -3746,6 +3775,201 @@ function costPart(F, p, body) {
   body.append(box);
   if (canFill()) body.append(addFee(p));
   body.append(el('p', { class: 'small', style: 'margin-top:16px', text: '「還沒填」是空白，0 是有填、金額是 0。' + (canFill() ? '在這裡填的不會改到 Access，更新 Access 也不會蓋掉。' : '資料來自 Access，這裡只能看。') }));
+}
+/* ---------- 分享：做成 PDF、存雲端、複製網址或傳檔案 ---------- */
+/* 簡稱要用到才讀，讀過就留著。沒取簡稱的，先用專案名稱湊。 */
+var SHORTS = null;
+function loadShorts() { if (!SHORTS) { SHORTS = server('getShorts'); SHORTS.catch(function () { SHORTS = null; }); } return SHORTS; }
+function shortOf(p, shorts) { return shorts[p.id] || p.title.replace(/^\d+\s*/, '').replace(/段/g, '').replace(/-+/g, '-').slice(0, 12); }
+/* 日期--簡稱-給誰。合印的加上另一個專案的編號；含設定、含股東版寫在最後，才不會傳錯。價錢不寫進檔名。 */
+function sendName(list, kind, to, shorts) {
+  var clean = function (t) { return t.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim(); }, last = { set: '設定', holder: '股東' }[kind];
+  return list[0].data.date + '--' + [clean(shortOf(list[0].p, shorts)) + list.slice(1).map(function (x) { return '+' + x.p.id; }).join(''), clean(to).slice(0, 20), last].filter(Boolean).join('-');
+}
+function sendUrl(code) { return new URL((document.documentElement.getAttribute('data-app') === 'fin' ? '../' : '') + 'share.html?openExternalBrowser=1#' + code, location.href).href; }   // LINE 看到這個參數，會改用手機的瀏覽器打開
+
+/* ---------- 做 PDF ---------- */
+/* 不經過列印視窗，自己把 A4 一頁一頁畫出來：先照預覽的樣子排好，再把每個字、每條線畫到它現在的位置。
+   一頁是一張圖，所以每支手機打開都一樣，圖下面也不會藏著沒印出來的字。 */
+var PDF_W = 794, PDF_H = 1123, PDF_PAD = 49, PDF_SCALE = 2.5;
+function pdfText(g, node, dx, dy) {
+  var text = node.nodeValue, box = document.createRange(), css = getComputedStyle(node.parentNode), runs = [];
+  if (!text.trim()) return;
+  box.selectNodeContents(node);
+  if (box.getClientRects().length < 2) runs.push({ t: text, r: box.getBoundingClientRect() });
+  else for (var i = 0; i < text.length; i++) {   // 折成好幾行的，一個字一個字看在哪一行
+    if (/[\ud800-\udbff]/.test(text[i])) { box.setStart(node, i); box.setEnd(node, i + 2); } else { box.setStart(node, i); box.setEnd(node, i + 1); }
+    var r = box.getBoundingClientRect(), last = runs[runs.length - 1], ch = box.toString();
+    i += ch.length - 1;
+    if (!r.width) continue;
+    if (last && Math.abs(last.r.top - r.top) < 3) { last.t += ch; last.right = r.right; } else runs.push({ t: ch, r: r, right: r.right });
+  }
+  g.font = css.fontWeight + ' ' + css.fontSize + ' ' + css.fontFamily; g.fillStyle = css.color; g.textBaseline = 'alphabetic';
+  runs.forEach(function (x) {
+    var m = g.measureText(x.t), up = m.fontBoundingBoxAscent, down = m.fontBoundingBoxDescent;
+    g.fillText(x.t, x.r.left + dx, x.r.top + dy + (up ? (x.r.height - up - down) / 2 + up : x.r.height * 0.8), (x.right || x.r.right) - x.r.left + 0.5);
+  });
+}
+function pdfPaint(g, node, dx, dy) {
+  if (node.nodeType === 3) { pdfText(g, node, dx, dy); return; }
+  if (node.nodeType !== 1) return;
+  var css = getComputedStyle(node), r = node.getBoundingClientRect(), line = parseFloat(css.borderBottomWidth);
+  if (!/^(transparent|rgba\(0, 0, 0, 0\))$/.test(css.backgroundColor)) { g.fillStyle = css.backgroundColor; g.fillRect(r.left + dx, r.top + dy, r.width, r.height); }
+  if (line) { g.fillStyle = css.borderBottomColor; g.fillRect(r.left + dx, r.bottom + dy - line, r.width, line); }
+  [].forEach.call(node.childNodes, function (c) { pdfPaint(g, c, dx, dy); });
+}
+/* 切成不能拆開的一塊一塊：表格一列一塊，標題和表頭跟著下一塊走。 */
+function pdfBlocks(cell) {
+  var out = [];
+  function add(nodes, head, stick) { out.push({ nodes: nodes, head: head, stick: stick, top: Math.min.apply(null, nodes.map(function (n) { return n.getBoundingClientRect().top; })), bottom: Math.max.apply(null, nodes.map(function (n) { return n.getBoundingClientRect().bottom; })) }); }
+  (function walk(box) {
+    [].forEach.call(box.children, function (n) {
+      if (n.tagName === 'TABLE') { add([n.tHead], null, true); [].forEach.call(n.tBodies[0].rows, function (r) { add([r], n.tHead, false); }); }
+      else if (n.classList.contains('whole') && n.getBoundingClientRect().height > PDF_H - 2 * PDF_PAD) walk(n);   // 太長，一頁放不下，只好拆
+      else add([n], null, n.tagName === 'H3');
+    });
+  })(cell);
+  return out;
+}
+function pdfPages(blocks) {
+  var room = PDF_H - 2 * PDF_PAD, pages = [], i = 0;
+  while (i < blocks.length) {
+    var head = blocks[i].head, h = head ? head.getBoundingClientRect().height : 0, from = blocks[i].top - h, n = i;
+    while (n < blocks.length && blocks[n].bottom - from <= room) n++;
+    if (n < blocks.length) while (n - 1 > i && blocks[n - 1].stick) n--;   // 標題不要孤伶伶留在頁尾
+    if (n === i) n++;
+    pages.push({ head: head, from: from, blocks: blocks.slice(i, n) }); i = n;
+  }
+  return pages;
+}
+function pdfCanvas() {
+  var c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = Math.round(PDF_W * PDF_SCALE); c.height = Math.round(PDF_H * PDF_SCALE);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(PDF_SCALE, PDF_SCALE);
+  return { c: c, g: g };
+}
+async function pdfJpeg(x) {
+  var blob = await new Promise(function (ok) { x.c.toBlob(ok, 'image/jpeg', 0.86); }), w = x.c.width, h = x.c.height;
+  if (!blob) throw new Error('這台裝置記憶體不夠，做不出 PDF。請少勾幾張地籍圖，或改用「列印」。');
+  x.c.width = x.c.height = 0;   // 手機記憶體小，畫完就放掉
+  return { data: new Uint8Array(await blob.arrayBuffer()), w: w, h: h };
+}
+/* 每頁一張 JPEG 的最簡單 PDF。分享頁靠「/DCTDecode/Length」找出每一頁，這裡的寫法改了，share.js 也要改。 */
+function pdfFile(pics) {
+  var parts = [], size = 0, at = [], enc = new TextEncoder();
+  function put(x) { var b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); size += b.length; }
+  function obj(n, body, data) { at[n] = size; put(n + ' 0 obj\n' + body); if (data) { put('\nstream\n'); put(data); put('\nendstream'); } put('\nendobj\n'); }
+  put('%PDF-1.4\n%'); put(new Uint8Array([226, 227, 207, 211, 10]));
+  obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+  obj(2, '<</Type/Pages/Count ' + pics.length + '/Kids[' + pics.map(function (p, i) { return (3 + i * 3) + ' 0 R'; }).join(' ') + ']>>');
+  pics.forEach(function (p, i) {
+    var n = 3 + i * 3, draw = enc.encode('q 595.28 0 0 841.89 0 0 cm /I Do Q');
+    obj(n, '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</I ' + (n + 1) + ' 0 R>>>>/Contents ' + (n + 2) + ' 0 R>>');
+    obj(n + 1, '<</Type/XObject/Subtype/Image/Width ' + p.w + '/Height ' + p.h + '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ' + p.data.length + '>>', p.data);
+    obj(n + 2, '<</Length ' + draw.length + '>>', draw);
+  });
+  var start = size;
+  put('xref\n0 ' + at.length + '\n0000000000 65535 f \n' + at.slice(1).map(function (a) { return ('0000000000' + a).slice(-10) + ' 00000 n \n'; }).join('') + 'trailer\n<</Size ' + at.length + '/Root 1 0 R>>\nstartxref\n' + start + '\n%%EOF\n');
+  return new Blob(parts, { type: 'application/pdf' });
+}
+/* paper 是要印的那張表，maps 是 mapPaper 做的地籍圖頁。 */
+async function makePdf(paper, maps) {
+  var box = el('div', { class: 'pdfing', 'aria-hidden': 'true' }, paper), pics = [];
+  document.body.append(box);
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    var pages = pdfPages(pdfBlocks(paper.tBodies[0].rows[0].cells[0]));
+    for (var i = 0; i < pages.length; i++) {
+      var x = pdfCanvas(), p = pages[i], left = -box.getBoundingClientRect().left, h = p.head ? p.head.getBoundingClientRect() : null;
+      if (h) pdfPaint(x.g, p.head, left, PDF_PAD - h.top);
+      p.blocks.forEach(function (b) { b.nodes.forEach(function (n) { pdfPaint(x.g, n, left, PDF_PAD - p.from); }); });
+      pics.push(await pdfJpeg(x));
+    }
+    for (var m = 0; m < maps.length; m++) {
+      var img = maps[m].querySelector('img'), y = pdfCanvas(), pad = img.classList.contains('fit') ? 38 : 0;
+      await img.decode();
+      var k = pad ? Math.min((PDF_W - 2 * pad) / img.naturalWidth, (PDF_H - 2 * pad) / img.naturalHeight) : PDF_W / img.naturalWidth, w = img.naturalWidth * k, t = img.naturalHeight * k;
+      y.g.drawImage(img, pad ? (PDF_W - w) / 2 : 0, pad ? (PDF_H - t) / 2 : 0, w, t);
+      pics.push(await pdfJpeg(y));
+    }
+  } finally { box.remove(); }
+  var out = pdfFile(pics);
+  if (out.size > 9.5 * 1024 * 1024) throw new Error('PDF 有 ' + Math.ceil(out.size / 1048576) + ' MB，太大存不了。請少勾幾張地籍圖。');
+  return out;
+}
+function base64Of(blob) { return new Promise(function (ok, fail) { var r = new FileReader(); r.onload = function () { ok(r.result.split(',')[1]); }; r.onerror = function () { fail(new Error('PDF 讀不出來，請再試一次。')); }; r.readAsDataURL(blob); }); }
+
+/* ---------- 列印那頁：檔名和存好之後的選項 ---------- */
+function nameLine(p, shorts, changed) {
+  var text = el('b', {}), form = el('div', {}), btn = el('button', { type: 'button', class: 'link', text: '改簡稱', 'aria-expanded': 'false' });
+  function shut() { form.textContent = ''; btn.setAttribute('aria-expanded', 'false'); }
+  btn.addEventListener('click', function () {
+    if (form.firstChild) { shut(); return; }
+    var i = el('input', { type: 'text', maxlength: 12, value: shortOf(p, shorts()) }), save = el('button', { type: 'button', class: 'go', text: '儲存' }), warn = el('div', { role: 'alert' });
+    save.addEventListener('click', async function () {
+      if (save.disabled) return;
+      save.disabled = true; warn.textContent = '';
+      try { var v = await server('setShort', p.id, i.value); shorts()[p.id] = v; shut(); changed(); toast(p.title + ' 的簡稱：' + v); }
+      catch (e) { save.disabled = false; warn.append(el('p', { class: 'warn', text: reason(e) })); }
+    });
+    i.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) save.click(); });
+    form.append(el('div', { class: 'form' }, el('label', {}, p.title + ' 的簡稱', i), save, noButton(shut)), warn); btn.setAttribute('aria-expanded', 'true'); i.focus();
+  });
+  return { box: el('div', { class: 'fname' }, el('span', {}, '檔名 ', text), btn, form), say: function (n) { text.textContent = n + '.pdf'; } };
+}
+/* 存好的那份。複製要在按下去的當下做，瀏覽器才准，所以先複製、同時開放；開放失敗會講。 */
+function sentBox(r, blob, kind, scan) {
+  var file = new File([blob], r.name, { type: 'application/pdf' }), msg = el('div', { role: 'status' }), more = el('div', { class: 'actions', style: 'margin-top:12px' }), can = false;
+  function say(text, cls) { msg.textContent = ''; msg.append(el('p', { class: cls || null, text: text })); }
+  try { can = !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { can = false; }
+  var box = el('div', { class: 'sent' }, el('h2', { text: r.name }), el('p', { class: 'small', text: '已存到雲端「輸出檔案」。' + (r.prices.length ? '開價也記好了。' : r.same ? '今天給他的同一個價錢已經記過，沒有重複記。' : '') }), r.priceError ? el('p', { class: 'warn', text: r.priceError }) : '',
+    scan ? el('p', { class: 'warn', text: '附的地籍圖是掃描檔，沒辦法自動遮姓名。請先看過圖上沒有不該給的內容，再給出去。' }) : '');
+  if (r.code) {
+    var until = el('input', { type: 'date', min: later(0), max: r.max }), copy = el('button', { type: 'button', class: 'go', text: '複製網址' });
+    until.value = r.until;
+    copy.addEventListener('click', async function () {
+      if (copy.disabled) return;
+      var url = sendUrl(r.code), done = false, wait = null;
+      try { wait = navigator.clipboard.writeText(url); } catch (e) { wait = Promise.reject(e); }
+      copy.disabled = true; say('網址開放中…');
+      try { await wait; done = true; } catch (e) { done = false; }
+      try {
+        await server('openSend', r.code, until.value);
+        say((done ? '網址已複製，可以貼給對方。' : '請自己複製下面的網址。') + '到 ' + slash(until.value) + ' 為止，不用登入就能看。', 'good');
+        if (!done) { var i = el('input', { type: 'text', class: 'url', readonly: true, 'aria-label': '分享網址' }); i.value = url; msg.append(i); i.select(); }
+      } catch (e) { say('網址還不能用：' + reason(e), 'warn'); }
+      copy.disabled = false;
+    });
+    box.append(el('div', { class: 'form' }, el('label', {}, '網址用到哪一天', until), copy), el('p', { class: 'small', text: '這個網址固定是現在的內容，之後改開價不會跟著變。要停用，到「對外分享」。' }));
+  } else if (kind === 'holder') box.append(el('p', { class: 'warn', text: '含股東版有姓名，不能用網址給，只能傳 PDF。' }));
+  if (can) more.append(el('button', { type: 'button', class: 'go' + (r.code ? ' line' : ''), text: '傳 PDF', on: { click: function () { navigator.share({ files: [file] }).catch(function (e) { if (e.name !== 'AbortError') say('這裡傳不出去，請改按「下載 PDF」。', 'warn'); }); } } }));
+  more.append(el('button', { type: 'button', class: 'go line', text: '下載 PDF', on: { click: function () { var a = el('a', { href: URL.createObjectURL(file), download: r.name }); document.body.append(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000); } } }));
+  if (r.folder) more.append(el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(r.folder)), target: '_blank', rel: 'noopener', text: '打開雲端資料夾' }));
+  box.append(more, msg);
+  return box;
+}
+
+/* ---------- 對外分享那頁：存過的 PDF ---------- */
+function sendsFold(p) { return fold('固定內容的 PDF', '分享當天的內容，不會跟著變', function () { return sendsBox(p); }, { free: true }); }
+function sendsBox(p) {
+  var box = el('div', {}, el('p', { role: 'status', text: '讀取中…' })), msg = el('div', { role: 'status' });
+  function say(text, cls) { msg.textContent = ''; msg.append(el('p', { class: cls || null, text: text })); }
+  async function run(b, job, text) { if (b.disabled) return; b.disabled = true; try { await job(); await load(); say(text, 'good'); } catch (e) { say(reason(e), 'warn'); } b.disabled = false; }
+  function one(r) {
+    var on = r.state === '分享中', tag = on ? r.opens.length ? ['green', '開過 ' + r.opens.length + ' 次'] : ['blue', '沒開過'] : ['gray', r.state === '已存檔' ? '沒開網址' : r.state];
+    return fold(r.name.replace(/\.pdf$/, ''), [el('span', { class: 'tag ' + tag[0], text: tag[1] })], function () {
+      var until = el('input', { type: 'date', min: later(0) }), go = el('button', { type: 'button', class: 'go', text: r.state === '已存檔' ? '開放網址' : '改到期日' }), stop = el('button', { type: 'button', class: 'askno', text: '停用' }), copy = el('button', { type: 'button', class: 'go line', text: '複製網址' });
+      until.value = r.until || later(1);
+      go.addEventListener('click', function () { run(go, function () { return server('openSend', r.code, until.value); }, '網址可以用到 ' + slash(until.value) + '。'); });
+      stop.addEventListener('click', function () { run(stop, function () { return server('stopSend', r.code); }, '停用了，對方打不開。雲端的檔案還在。'); });
+      copy.addEventListener('click', function () { navigator.clipboard.writeText(sendUrl(r.code)).then(function () { say('網址已複製。', 'good'); }, function () { say(sendUrl(r.code)); }); });
+      return [fact('版本', r.kind), r.who ? fact('給誰', r.who) : '', fact('存檔', slash(r.made.slice(0, 16))), r.until ? fact('到期日', slash(r.until)) : '', r.opens.length ? fact('最近一次開啟', slash(r.opens[0])) : '',
+        r.kind === '含股東版' ? el('p', { class: 'small', text: '有股東姓名，不能開網址。' }) : r.state === '已停用' ? '' : el('div', { class: 'form', style: 'align-items:flex-end' }, el('label', {}, '用到哪一天', until), go, on ? [copy, stop] : '')];
+    }, { free: true });
+  }
+  async function load() { var rows = await server('listSends', p ? p.id : ''); box.textContent = ''; box.append(rows.length ? pages(rows.length, 5, 'sends', function (n) { return rows.slice(0, n).map(one); }) : el('p', { text: '還沒有。到專案按「列印、分享」就能做。' })); }
+  load().catch(function (e) { box.textContent = ''; box.append(el('p', { class: 'warn', text: reason(e) })); });
+  return el('div', {}, box, msg);
 }
 /* ---------- 自動登出的時間 ---------- */
 /* 計時在 finance.js 的 leaveWhenIdle，兩個平台共用。這裡把時間換成設定的；0 是不自動登出。 */

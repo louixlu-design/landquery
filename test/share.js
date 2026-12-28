@@ -64,6 +64,20 @@ function say(text) {
   h.textContent = '土地資料'; p.textContent = text; p.className = 'warn'; p.setAttribute('role', 'status');
   main.append(h, p);
 }
+/* 固定內容的 PDF。一頁是一張圖（見 send.js 的 pdfFile），直接拿出來顯示，手機和 LINE 裡面都看得到，不用另外的程式。 */
+function showFile(f) {
+  var bytes = Uint8Array.from(atob(f.base64), function (c) { return c.charCodeAt(0); }), text = new TextDecoder('latin1').decode(bytes), find = /\/DCTDecode\/Length (\d+)>>\nstream\n/g, m, n = 0;
+  function make(tag, cls, words) { var e = document.createElement(tag); if (cls) e.className = cls; if (words) e.textContent = words; return e; }
+  var top = make('div', 'filetop'), down = make('a', 'go', '下載 PDF');
+  down.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })); down.download = f.name;
+  main.textContent = ''; top.append(make('p', '', (f.to ? '提供給：' + f.to + '　' : '') + '資料日期 ' + f.name.slice(0, 10).replace(/-/g, '/')), down); main.append(top);
+  while ((m = find.exec(text))) {
+    var from = m.index + m[0].length, img = make('img', 'filepage');
+    img.alt = '第 ' + (++n) + ' 頁'; img.src = URL.createObjectURL(new Blob([bytes.subarray(from, from + Number(m[1]))], { type: 'image/jpeg' })); main.append(img);
+    find.lastIndex = from + Number(m[1]);
+  }
+  main.append(make('p', 'small', '僅供參考，實際以地政機關最新謄本為準。這個網址到 ' + f.until.replace(/-/g, '/') + ' 為止，每次開啟會留下時間紀錄。'));
+}
 /* 列印時不能少資料：全部打開再印 */
 window.addEventListener('beforeprint', function () { document.querySelectorAll('details').forEach(function (d) { d.open = true; }); document.querySelectorAll('.in .link').forEach(function (b) { b.click(); }); });
 async function load() {
@@ -76,7 +90,7 @@ async function load() {
     var out = JSON.parse(await res.text());
     if (out.error) throw new Error(out.error);
     if (!out.value) return say('這個網址已停用或過期，請向提供網址的人再要一次。');
-    shareShow(main, out.value);
+    if (out.value.file) showFile(out.value.file); else shareShow(main, out.value);
   } catch (e) { say('資料讀取失敗，請稍後再試。'); }
 }
 window.addEventListener('hashchange', load);
