@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window.self) return;
-document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">月報</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="guests" hidden>留言</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
+document.body.insertAdjacentHTML('afterbegin', '<header hidden>  <strong>工作平台</strong>  <nav aria-label="主選單"><button type="button" data-go="search">查詢</button><button type="button" data-go="projects">專案</button><button type="button" data-go="finance">月報</button><button type="button" data-go="todos" hidden>待辦</button><button type="button" data-go="building" hidden>建案</button><button type="button" data-go="notebook" hidden>筆記本</button><button type="button" data-go="learn" hidden>學習</button><button type="button" data-go="guests" hidden>留言</button><button type="button" data-go="shares">對外分享</button><button type="button" data-go="upload">上傳謄本</button></nav>  <span class="right"><button type="button" class="link" data-go="update">更新資料</button><button type="button" class="link" data-go="access" hidden>權限</button><span id="who"></span></span></header><main id="main"><p role="status">讀取資料中…</p></main>');
 var main = document.getElementById('main');
 /* 同一份程式開兩個地方：財務後台（另一個網址 desk/）是完整的平台；工作平台一樣，只少了財務。財務的資料後端只送給財務後台。 */
 var FIN = document.documentElement.getAttribute('data-app') === 'fin';
@@ -748,7 +748,7 @@ function showProject(id) {
   function fact2(label, value) { return el('span', {}, el('i', { text: label }), el('b', { text: value })); }
   var state = stateLine(p);
   body.append(el('div', { class: 'ttl' }, el('h2', { text: p.title }), el('span', { class: 'tools' }, VIEWS.print && allowed('print') ? [toolBtn('print', '列印', function () { go({ name: 'print', id: p.id }); }), typeof makePdf === 'function' ? toolBtn('share', '分享 PDF', function () { go({ name: 'print', id: p.id, how: 'share' }); }) : ''] : '', state.btn), state.box),
-    p.lands.length ? el('div', { class: 'stats2' }, fact2('土地', p.lands.length + ' 筆'), fact2('持有', ping(land) + ' 坪'), fact2('分區', zoneText(p, mine)), fact2('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填')) : '', askLine(p));
+    p.lands.length ? el('div', { class: 'stats2' }, fact2('土地', p.lands.length + ' 筆'), fact2('持有', ping(land) + ' 坪'), fact2('分區', zoneText(p, mine)), fact2('每坪開價', Number(p.ask) ? perPing(p.ask) : '未填')) : '', askLine(p), briefBox(p));
   var tabs = [DB.can.todo && ['todo', '待辦', DB.todoError ? undefined : todo.jobs.length, function () { return todoPart(p, todo); }],
     ['land', p.lands.length || !p.assets.length ? '土地' : '房屋', p.lands.length || p.assets.length, function () { return landPart(p, mine); }],
     ['docs', '謄本', files.length, function () { return docPart(p, files); }],
@@ -3330,6 +3330,323 @@ function showLearn() {
   var some = now === 'again' ? again : list;
   body.append(some.length ? cards(now, some, record) : el('p', { text: '沒有要再考的。' }));
 }
+/* ---------- 筆記本：兩個人共用的留言、重點、檔案 ---------- */
+CAN.push(['book', '筆記本', '看、寫共用的留言和檔案，含證件']); GATE.notebook = ['book'];
+var BOOK = null, BOOK_ASK = null, BOOK_BAD = '', NOTE_NONE = '-', NEW_TOPICS = [], FRESH_FROM = '', NOTE_PICS = {};
+/* 還沒送出的留言。重畫畫面時字和檔案都留著。 */
+var SAY = { text: '', files: [], secret: false, project: '', link: false, key: '' };
+/* 看到哪裡，記在這台裝置，只記時間。 */
+function bookSeen(at) { if (at) FRESH_FROM = at; try { if (at) localStorage.setItem('test-book-seen', at); else return localStorage.getItem('test-book-seen') || FRESH_FROM; } catch (e) { /* 存不了就只記在這一頁 */ } return FRESH_FROM; }
+function takeBook(out) {
+  BOOK = { text: JSON.stringify(out), me: out.me, notes: out.notes.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; }), points: out.points };
+  BOOK_BAD = ''; paintNew();
+}
+function newNotes() { var at = bookSeen(); return BOOK ? BOOK.notes.filter(function (n) { return !n.mine && n.at > at; }) : []; }
+/* 選單上的數字：對方留了幾則還沒看。 */
+function paintNew() {
+  var b = document.querySelector('[data-go=notebook]'), n = newNotes().length; if (!b) return;
+  b.textContent = '筆記本'; if (n) b.append(' ', el('span', { class: 'newcount', text: String(n), 'aria-label': n + ' 則沒看過' }));
+}
+function loadBook() {
+  if (BOOK_ASK) return;
+  BOOK_BAD = '';
+  function again() { BOOK_ASK = null; if (busy || document.querySelector('.noteedit, .notetodo')) return; if (view.name === 'notebook') redrawBook(); else if (view.name === 'project' && notesOf(view.id).length) redrawBrief(); }
+  BOOK_ASK = server('getBook').then(function (out) { if (BOOK && BOOK.text === JSON.stringify(out)) { BOOK_ASK = null; return; } takeBook(out); again(); }).catch(function (e) { BOOK_BAD = reason(e); again(); });
+}
+/* 正在打字時重畫，游標放回去。 */
+function redrawBook() {
+  var box = document.activeElement, mine = box && box.matches('.say textarea'), typing = !mine && box && box.matches('main input, main textarea, main select'), at = mine ? box.selectionStart : 0;
+  if (typing || document.querySelector('dialog[open]')) return;
+  view.scroll = window.scrollY; draw();
+  if (mine) { box = document.querySelector('.say textarea'); if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(at, at); } }
+}
+function startBook() { if (allowed('notebook')) loadBook(); }
+document.addEventListener('visibilitychange', function () { if (!document.hidden && DB && view.name === 'notebook' && BOOK) loadBook(); });
+function notesOf(pid) { return BOOK ? BOOK.notes.filter(function (n) { return n.project === String(pid); }) : []; }
+function noteTime(at) { return shortDate(at.slice(0, 10)) + ' ' + at.slice(11, 16); }
+function noteDay(at) { var n = daysTo(at.slice(0, 10)), d = at.slice(0, 10).split('-').map(Number); return n === 0 ? '今天' : n === -1 ? '昨天' : (d[0] === new Date().getFullYear() ? '' : d[0] + ' 年 ') + d[1] + ' 月 ' + d[2] + ' 日'; }
+/* 從別的地方跳到一則留言：回到留言，翻到那一頁，框起來。 */
+function openNote(id) {
+  var n = BOOK && BOOK.notes.filter(function (x) { return x.id === id; })[0];
+  if (!n) { toast('這則留言已經刪掉了。'); return; }
+  SEEN['notebook||'] = { open: null, shown: {}, tab: 'say', read: true, found: id };
+  if (view.name === 'notebook' && !view.id) draw(); else go({ name: 'notebook' });
+  var box = document.querySelector('.note.found'); if (box) box.scrollIntoView({ block: 'center' });
+}
+/* 放進待辦：名稱先帶原文，改短就好，不用重打。 */
+function noteTodo(text, pid, from, close, after) {
+  var name = el('input', { type: 'text', maxlength: 100 }), soon = nextDate(later(0), true), project = el('select', {}, el('option', { value: '', text: '不歸專案' }), DB.projects.map(function (p) { return el('option', { value: String(p.id), selected: String(p.id) === String(pid), text: p.title }); })), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' }), day = dateBar([[later(0), '今天'], [later(1), '明天'], [later(7), '7 天後']], later(0));
+  name.value = text.replace(/\s+/g, ' ').trim().slice(0, 100);
+  save.addEventListener('click', function () {
+    var title = name.value.trim();
+    sendTodo(save, warn, function () { return server('addTodo', { name: title, note: text.length > 100 ? text.slice(0, 490) : from, date: day.value(), project: project.value, group: '' }).then(function (row) { return after ? after().then(function () { return row; }, function () { return row; }) : row; }); }, '放進待辦了：' + title);
+  });
+  return el('div', { class: 'todoform notetodo noteedit' }, el('label', {}, '要做什麼', name), el('label', {}, '專案', project), el('div', { class: 'lab', text: '哪天處理' }), day.node, warn, el('div', { class: 'actions', style: 'margin-top:12px' }, save, link('取消', close)));
+}
+function secretTag() { return el('span', { class: 'tag blue', text: '證件' }); }
+function isPic(name) { return /\.jpg$/.test(name); }
+/* 打開檔案：照片在這裡看，PDF 開新分頁。都是按了才讀。 */
+async function openNoteFile(n, i, btn) {
+  if (btn.disabled) return;
+  var pic = isPic(n.files[i]), tab = pic ? null : window.open('', '_blank'), said = btn.lastChild, was = said.textContent;
+  btn.disabled = true; if (!pic || !btn.querySelector('img')) said.textContent = '讀取中…';
+  try {
+    var f = await server('getNoteFile', n.id, i);
+    if (pic) showNotePic(f); else {
+      var url = URL.createObjectURL(new File([Uint8Array.from(atob(f.base64), function (c) { return c.charCodeAt(0); })], f.name, { type: f.type }));
+      if (tab && !tab.closed) tab.location.href = url; else { var a = el('a', { href: url, download: f.name }); document.body.append(a); a.click(); a.remove(); }
+    }
+  } catch (e) { if (tab) tab.close(); toast('打不開：' + reason(e)); }
+  btn.disabled = false; if (said.textContent === '讀取中…') said.textContent = was;
+}
+function showNotePic(f) {
+  var close = el('button', { type: 'button', class: 'go', text: '關閉' }), box = el('dialog', { class: 'photobox', 'aria-label': f.name }, el('div', { class: 'bigpic' }, el('img', { src: picSrc(f), alt: f.name })), el('p', { class: 'small', text: f.name }), el('div', { class: 'actions' }, close));
+  close.addEventListener('click', function () { box.close(); }); box.addEventListener('click', function (e) { if (e.target === box) box.close(); }); box.addEventListener('close', function () { box.remove(); });
+  document.body.append(box); box.showModal();
+}
+/* 一則留言的檔案。一般照片有小圖；證件和 PDF 只有一列名稱。 */
+function noteFiles(n) {
+  var pics = [], rows = [], need = [];
+  n.files.forEach(function (name, i) {
+    if (isPic(name) && !n.secret) {
+      var b = el('button', { type: 'button', class: 'pic', 'aria-label': '放大 ' + name, on: { click: function () { openNoteFile(n, i, b); } } }, el('span', { text: '讀取中…' })), key = n.id + i;
+      pics.push(b); need.push([b, key, i]);
+    } else { var r = el('button', { type: 'button', class: 'notefile', on: { click: function () { openNoteFile(n, i, r); } } }, el('span', { text: name }), n.secret ? secretTag() : '', el('span', { text: n.secret ? '點了才顯示' : '打開' })); rows.push(r); }
+  });
+  if (need.length) {
+    var ask = need.filter(function (x) { return !NOTE_PICS[x[1]]; });
+    if (ask.length) { var job = server('getNotePics', ask.map(function (x) { return [n.id, x[2]]; })); ask.forEach(function (x, k) { NOTE_PICS[x[1]] = job.then(function (l) { if (l[k].error) delete NOTE_PICS[x[1]]; return l[k]; }, function () { delete NOTE_PICS[x[1]]; return { error: '小圖沒讀到，點了看' }; }); }); }
+    need.forEach(function (x) { NOTE_PICS[x[1]].then(function (p) { x[0].textContent = ''; x[0].append(p.error ? el('span', { text: p.error }) : el('img', { src: picSrc(p), alt: n.files[x[2]] })); }); });
+  }
+  return n.files.length ? el('div', { class: 'notefiles' }, pics.length ? el('div', { class: 'notepics' }, pics) : '', rows) : '';
+}
+function bookTopics() { return BOOK.notes.concat(BOOK.points).map(function (n) { return n.topic; }).concat(NEW_TOPICS).filter(function (t, i, a) { return t && a.indexOf(t) === i; }).sort(function (a, b) { return a < b ? -1 : 1; }); }
+function projectPick(value) { return el('select', { 'aria-label': '連到哪個專案' }, el('option', { value: '', text: '不連專案' }), DB.projects.slice().sort(byId).map(function (p) { return el('option', { value: String(p.id), selected: String(p.id) === String(value), text: p.title }); })); }
+function noteKey() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); }
+
+function showNotebook() {
+  var home = SEEN['notebook||'] = SEEN['notebook||'] || { open: null, shown: {} }, body = el('div', { class: 'todobody' });
+  var box = el('input', { type: 'search', autocomplete: 'off', placeholder: '例如：合約', 'aria-label': '找留言' }), finder = el('div', { class: 'filters', hidden: home.q === undefined }, box), find = el('button', { type: 'button', class: 'go line', text: '找留言', 'aria-expanded': String(home.q !== undefined) });
+  main.append(el('div', { class: 'headline' }, el('h1', { text: '筆記本' }), BOOK ? find : ''), finder);
+  if (!home.read) { home.read = true; loadBook(); }
+  if (BOOK_BAD) main.append(el('p', { class: 'warn', role: 'alert', text: (BOOK ? '沒讀到最新的，先顯示剛才讀過的：' : '筆記本讀不出來：') + BOOK_BAD }), el('button', { type: 'button', class: 'go line', style: 'margin-bottom:16px', text: '再讀一次', on: { click: function () { loadBook(); draw(); } } }));
+  if (!BOOK) { if (!BOOK_BAD) main.append(el('p', { role: 'status', text: '讀取中…' })); return; }
+  if (home.fresh === undefined || newNotes().length) { home.fresh = home.fresh === undefined ? bookSeen() : home.fresh; var last = BOOK.notes[BOOK.notes.length - 1]; if (last) bookSeen(last.at); paintNew(); }
+  var topics = bookTopics(), pid = /^p:\d+$/.test(view.id || '') && DB.project[view.id.slice(2)] ? view.id.slice(2) : '', where = pid ? view.id : view.id === NOTE_NONE || topics.indexOf(view.id) >= 0 ? view.id : '';
+  function here(n) { return !where || (pid ? n.project === pid : where === NOTE_NONE ? !n.topic : n.topic === where); }
+  var notes = BOOK.notes.filter(here), points = BOOK.points.filter(function (p) { return !pid && here(p); }), files = notes.filter(function (n) { return n.files.length; }).reverse(), name = pid ? DB.project[pid].title : where === NOTE_NONE ? '沒分類' : where || '全部', now = home.tab || 'say';
+  box.value = home.q || '';
+  find.addEventListener('click', function () { finder.hidden = !finder.hidden; find.setAttribute('aria-expanded', String(!finder.hidden)); home.q = finder.hidden ? undefined : ''; box.value = ''; paint(); if (!finder.hidden) box.focus(); });
+  box.addEventListener('input', function () { home.q = box.value; delete seen().shown.hit; paint(); });
+  main.append(el('div', { class: 'todos2' }, sideList(), body));
+  paint();
+
+  function sideList() {
+    function count(f) { return BOOK.notes.filter(f).length; }
+    function item(key, text, n, cls) { return el('button', { type: 'button', class: cls || null, 'aria-pressed': String(key === where), on: { click: function () { if (busy) return; home.found = ''; home.q = undefined; go({ name: 'notebook', id: key || undefined }); } } }, el('span', { text: text }), el('span', { class: 'count', text: String(n) })); }
+    var linked = DB.projects.filter(function (p) { return pid === String(p.id) || notesOf(p.id).length; }).sort(byId), plist = el('div', { hidden: !(pid || home.byProject) }, linked.map(function (p) { return item('p:' + p.id, p.title, notesOf(p.id).length, 'inner'); }));
+    var more = el('button', { type: 'button', class: 'others', 'aria-expanded': String(!plist.hidden), on: { click: function () { plist.hidden = !plist.hidden; home.byProject = !plist.hidden; more.setAttribute('aria-expanded', String(!plist.hidden)); } } }, el('span', { text: '依專案看' }), el('span', { class: 'count', text: linked.length + ' 個' }));
+    var add = el('button', { type: 'button', class: 'others topicadd', 'aria-expanded': 'false', on: { click: function () { form.hidden = !form.hidden; add.setAttribute('aria-expanded', String(!form.hidden)); if (!form.hidden) form.querySelector('input').focus(); } } }, el('span', { text: '新主題' }));
+    var word = el('input', { type: 'text', maxlength: 20, placeholder: '例如：宿舍', 'aria-label': '新主題的名稱' }), bad = el('p', { class: 'late', role: 'alert' });
+    function make() { var t = word.value.trim().replace(/\s+/g, ' '); if (!t || t === '全部' || t === '沒分類' || t === NOTE_NONE || /^p:/.test(t)) { bad.textContent = t ? '請換個名稱。' : '請寫名稱。'; return; } if (topics.indexOf(t) < 0) NEW_TOPICS.push(t); home.tab = 'say'; home.q = undefined; go({ name: 'notebook', id: t }); }
+    word.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) make(); });
+    var form = el('div', { class: 'newtopic', hidden: true }, word, bad, el('button', { type: 'button', text: '開這個主題', on: { click: make } }));
+    var nav = el('div', { class: 'side', role: 'group', 'aria-label': '看哪個主題' }, item('', '全部', BOOK.notes.length), topics.map(function (t) { return item(t, t, count(function (n) { return n.topic === t; })); }), item(NOTE_NONE, '沒分類', count(function (n) { return !n.topic; })), add, form, linked.length ? [el('hr'), more, plist] : '');
+    var pick = el('button', { type: 'button', class: 'sidepick', 'aria-expanded': 'false', on: { click: function () { pick.setAttribute('aria-expanded', String(nav.classList.toggle('on'))); } } }, el('b', { text: name }));
+    return el('div', {}, pick, nav);
+  }
+  function paint() {
+    body.textContent = '';
+    var word = norm(home.q || '').trim();
+    if (word) {
+      var hit = BOOK.notes.filter(function (n) { var hay = norm([n.text, n.topic, n.who, n.files.join(' '), n.project && DB.project[n.project] ? DB.project[n.project].title : ''].join(' ')); return word.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; }); }).reverse();
+      body.append(el('p', { role: 'status', text: hit.length ? '找到 ' + hit.length + ' 則' : '找不到，換個字試試。' }));
+      if (hit.length) body.append(paged(hit, 'hit', function (n) { return el('div', { class: 'bline' }, el('div', { class: 'blinein' }, el('button', { type: 'button', class: 'stepname', on: { click: function () { home.q = undefined; openNote(n.id); } } }, el('b', { text: short(n.text || n.files.join('、'), 60) })), el('p', { class: 'small', text: [n.who, noteTime(n.at), n.topic || '沒分類'].join('　') }))); }, 'pointbox blines'));
+      return;
+    }
+    if (pid) body.append(el('div', { class: 'below', style: 'margin:0 0 12px' }, link('看這個專案', function () { go({ name: 'project', id: Number(pid) }); })));
+    body.append(pickBar('picks three', '要看哪一種', [['say', '留言', notes.length], ['point', '重點', points.length], ['file', '檔案', files.reduce(function (s, n) { return s + n.files.length; }, 0)]], now, function (k) { if (busy) return; home.tab = k; home.found = ''; seen().shown = {}; view.scroll = window.scrollY; draw(); }));
+    if (now === 'point') paintPoints(); else if (now === 'file') paintFiles(); else paintNotes();
+  }
+  /* 一次 6 則，新的在最下面。 */
+  function paintNotes() {
+    var mem = seen().shown, last = Math.max(1, Math.ceil(notes.length / PAGE)), list = el('div', { class: 'notes' }), old = el('div', { class: 'noteold' }), young = el('div', { class: 'noteold', style: 'margin:12px 0 0' });
+    if (home.found) { var at = notes.map(function (n) { return n.id; }).indexOf(home.found); if (at >= 0) mem.say = Math.ceil((notes.length - at) / PAGE); }
+    function show(n, moved) {
+      n = mem.say = Math.min(Math.max(n, 1), last); list.textContent = old.textContent = young.textContent = '';
+      var end = notes.length - (n - 1) * PAGE, some = notes.slice(Math.max(0, end - PAGE), end), left = Math.max(0, end - PAGE), day = '';
+      if (left) old.append(el('button', { type: 'button', class: 'go line', text: '看更早的 ' + Math.min(PAGE, left) + ' 則', on: { click: function () { home.found = ''; show(n + 1, true); } } }));
+      if (n > 1) young.append(el('button', { type: 'button', class: 'go line', text: '看比較新的', on: { click: function () { home.found = ''; show(n - 1, true); } } }));
+      some.forEach(function (x) { var d = x.at.slice(0, 10); if (d !== day) list.append(el('p', { class: 'noteday', text: noteDay(x.at) })); day = d; list.append(bubble(x)); });
+      if (!notes.length) list.append(el('p', { text: '還沒有留言。' }));
+      if (moved) list.scrollIntoView({ block: 'nearest' });
+    }
+    show(mem.say || 1);
+    body.append(old, list, young, sayBox());
+  }
+  function bubble(n) {
+    var p = n.project && DB.project[n.project], under = el('div', {}), acts = el('div', { class: 'noteacts' }), box = el('div', { class: 'note' + (n.mine ? ' me' : '') + (home.found === n.id ? ' found' : '') },
+      el('p', { class: 'notewho' }, (n.mine ? '我' : n.who) + '　' + n.at.slice(11, 16) + (n.edited ? '　改過' : ''), !where && n.topic ? '　' + n.topic : '', !n.mine && n.at > home.fresh ? el('span', { class: 'tag green', text: '新' }) : ''),
+      el('div', { class: 'bubble' }, n.text ? el('div', { class: 'notetext' }, words(n.text)) : '', noteFiles(n)), acts, under);
+    function close() { under.textContent = ''; }
+    if (p && !pid) acts.append(link(p.title, function () { go({ name: 'project', id: p.id }); }));
+    if (DB.can.todo) acts.append(link('放進待辦', function () { if (under.firstChild) { close(); return; } under.append(noteTodo(n.text || n.files.join('、'), n.project, '筆記本 ' + noteTime(n.at) + ' ' + n.who, close)); under.querySelector('input').focus(); }));
+    if (n.mine) acts.append(link('修改', function () { box.replaceWith(editBox(n, box)); }));
+    acts.querySelectorAll('.link').forEach(function (b) { b.classList.add('notelink'); });
+    return box;
+  }
+  function editBox(n, was) {
+    var text = el('textarea', { rows: 4, maxlength: 2000, 'aria-label': '留言' }), warn = el('div', {}), secret = el('input', { type: 'checkbox', checked: n.secret }), other = el('input', { type: 'text', maxlength: 20, placeholder: '新主題的名稱', hidden: true }), project = projectPick(n.project);
+    var topic = el('select', {}, el('option', { value: '', text: '沒分類' }), topics.map(function (t) { return el('option', { value: t, selected: t === n.topic, text: t }); }), el('option', { value: '+', text: '新主題…' }));
+    topic.addEventListener('change', function () { other.hidden = topic.value !== '+'; if (!other.hidden) other.focus(); });
+    text.value = n.text;
+    var save = el('button', { type: 'button', class: 'go', text: '存起來' }), box;
+    save.addEventListener('click', function () { sendJob(save, warn, function () { return server('editNote', n.id, n.stamp, { text: text.value, topic: topic.value === '+' ? other.value : topic.value, project: project.value, secret: secret.checked }); }, takeBook, '改好了'); });
+    var drop = link('刪掉', function () {
+      sendJob(drop, warn, function () { return server('dropNote', n.id, n.stamp); }, function (out) { drop.stamp = out.stamp; delete out.stamp; takeBook(out); }, '刪掉了', function () { sendJob(null, null, function () { return server('dropNote', n.id, drop.stamp, true); }, function (out) { delete out.stamp; takeBook(out); }, '放回來了'); });
+    });
+    return box = el('div', { class: 'todoform noteedit' }, el('label', {}, '留言', text), el('label', {}, '主題', topic, other), el('label', {}, '專案', project), n.files.length ? el('label', { class: 'tick' }, secret, el('span', { text: '檔案是證件（不顯示小圖）' })) : '', warn, el('div', { class: 'actions' }, save, link('取消', function () { box.replaceWith(was); }), drop));
+  }
+  /* 輸入框。照片先縮小，PDF 照原樣，一個最多 10 MB。 */
+  function sayBox() {
+    var text = el('textarea', { rows: 2, maxlength: 2000, placeholder: '寫點什麼…（記在「' + (pid || !where ? '沒分類' : name) + '」' + (pid ? '，連到這個專案' : '') + '）', 'aria-label': '留言' }), warn = el('div', { role: 'alert' }), list = el('div', { class: 'sayfiles' }), project = projectPick(SAY.project), pick = el('div', { hidden: !SAY.link }, project), send = el('button', { type: 'button', class: 'go send', text: '送出' });
+    var secret = el('input', { type: 'checkbox', checked: SAY.secret }), tick = el('label', { class: 'tick' }, secret, el('span', { text: '這是證件（不顯示小圖，點了才讀）' }));
+    text.value = SAY.text;
+    text.addEventListener('input', function () { SAY.text = text.value; SAY.key = ''; }); secret.addEventListener('change', function () { SAY.secret = secret.checked; }); project.addEventListener('change', function () { SAY.project = project.value; });
+    function files() {
+      list.textContent = ''; SAY.key = '';
+      SAY.files.forEach(function (f) { list.append(el('div', {}, el('span', { text: f.name }), link('不放', function () { SAY.files.splice(SAY.files.indexOf(f), 1); files(); }))); });
+      tick.hidden = !SAY.files.length; if (!SAY.files.length) SAY.secret = secret.checked = false;
+    }
+    function fail(t) { warn.textContent = ''; warn.append(el('p', { class: 'warn', text: t })); }
+    async function take(some) {
+      warn.textContent = '';
+      if (SAY.files.length + some.length > PAGE) { fail('一次最多放 ' + PAGE + ' 個檔案。'); return; }
+      send.disabled = true;
+      for (var i = 0; i < some.length; i++) {
+        try {
+          var f = some[i], pdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+          if (!pdf && !/^image\//.test(f.type) && !/\.(jpe?g|png|heic|webp)$/i.test(f.name)) throw new Error('只能放照片和 PDF：' + f.name);
+          var blob = pdf ? f : (await shrink(f)).blob;
+          if (blob.size > 10 * 1024 * 1024) throw new Error('檔案太大，一個最多 10 MB：' + f.name);
+          if (blob.size + SAY.files.reduce(function (s, x) { return s + x.size; }, 0) > 25 * 1024 * 1024) throw new Error('這次的檔案加起來太大，請分兩次送。');
+          SAY.files.push({ name: f.name, size: blob.size, base64: await blobText(blob) });
+        } catch (e) { fail(reason(e)); }
+      }
+      send.disabled = false; files();
+    }
+    function choose(camera) {
+      var input = el('input', { type: 'file', accept: camera ? 'image/*' : 'image/*,application/pdf', multiple: !camera, capture: camera ? 'environment' : null, hidden: true, 'aria-label': '檔案' });
+      input.addEventListener('change', function () { var some = Array.from(input.files); input.remove(); if (some.length) take(some); });
+      box.querySelectorAll('input[type=file]').forEach(function (x) { x.remove(); }); box.append(input); input.click();
+    }
+    send.addEventListener('click', function () {
+      if (!SAY.text.trim() && !SAY.files.length) { fail('請寫點什麼，或放一個檔案。'); return; }
+      SAY.key = SAY.key || noteKey(); send.textContent = '送出中…'; text.disabled = true;
+      sendJob(send, warn, function () {
+        return server('addNote', { text: SAY.text, topic: pid || where === NOTE_NONE ? '' : where, project: pid || (SAY.link ? SAY.project : ''), files: SAY.files.map(function (f) { return { name: f.name, base64: f.base64 }; }), secret: SAY.secret, key: SAY.key });
+      }, function (out) { takeBook(out); SAY = { text: '', files: [], secret: false, project: '', link: false, key: '' }; delete seen().shown.say; home.found = ''; var l = BOOK.notes[BOOK.notes.length - 1]; if (l) bookSeen(l.at); paintNew(); }, '記好了').then(function () { if (send.isConnected) { send.textContent = '送出'; text.disabled = false; } });
+    });
+    files();
+    var box = el('div', { class: 'say' }, text, list, tick, pick, warn, el('div', { class: 'saybar' }, el('button', { type: 'button', class: 'go line', text: '拍照', on: { click: function () { choose(true); } } }), el('button', { type: 'button', class: 'go line', text: '選檔案', on: { click: function () { choose(false); } } }),
+      pid ? '' : el('button', { type: 'button', class: 'go line', text: '連專案', 'aria-expanded': String(SAY.link), on: { click: function () { SAY.link = pick.hidden; pick.hidden = !pick.hidden; this.setAttribute('aria-expanded', String(SAY.link)); if (SAY.link) project.focus(); } } }), send));
+    return box;
+  }
+  function paintPoints() {
+    var keys = points.filter(function (p) { return p.kind !== '建議'; }), tips = points.filter(function (p) { return p.kind === '建議'; }), at = points.map(function (p) { return p.at; }).sort().pop();
+    if (pid) { body.append(el('p', { text: '重點照主題整理，請從左邊選主題。' })); return; }
+    if (!points.length) { body.append(el('p', { text: '還沒有整理。跟 Claude 說「整理筆記」，重點和建議會放在這裡。' })); return; }
+    body.append(el('p', { class: 'small', text: 'Claude ' + shortDate(at.slice(0, 10)) + ' 整理。' }));
+    function source(p) { var id = p.from[0]; return id && BOOK.notes.some(function (n) { return n.id === id; }) ? link('看原本的留言', function () { openNote(id); }) : ''; }
+    if (keys.length) body.append(el('div', { class: 'pointbox' }, el('h2', { text: '重點' }), paged(keys, 'keys', function (p) { return el('div', { class: 'point' }, el('span', { text: p.item || p.topic }), el('div', {}, el('div', { text: p.text }), el('div', { class: 'small' }, where ? '' : p.topic + '　', source(p)))); })));
+    if (tips.length) body.append(el('div', { class: 'pointbox' }, el('h2', { text: '建議' }), paged(tips, 'tips', function (p) {
+      var under = el('div', {}), warn = el('div', {}), box, n = BOOK.notes.filter(function (x) { return x.id === p.from[0]; })[0];
+      function mark(state, back) { return server('markPoint', p.id, state).then(function (out) { if (!back) takeBook(out); return out; }); }
+      var no = link('不用', function () { sendJob(no, warn, function () { return server('markPoint', p.id, '不用'); }, takeBook, '這條建議收掉了', function () { sendJob(null, null, function () { return server('markPoint', p.id, ''); }, takeBook, '放回來了'); }); });
+      return box = el('div', { class: 'advice' }, el('div', { text: p.text }), warn, el('div', { class: 'actions' }, DB.can.todo ? el('button', { type: 'button', class: 'go line', text: '放進待辦', on: { click: function () { if (under.firstChild) { under.textContent = ''; return; } under.append(noteTodo(p.text, n ? n.project : '', '筆記本的建議', function () { under.textContent = ''; }, function () { return mark('已放進待辦'); })); } } }) : '', no, source(p)), under);
+    })));
+  }
+  function paintFiles() {
+    if (!files.length) { body.append(el('p', { text: '還沒有檔案。' })); return; }
+    body.append(paged(files, 'files', function (n) { return el('div', { class: 'pointbox', style: 'margin:0' }, el('p', { class: 'small', style: 'margin:0 0 8px', text: [n.who, noteTime(n.at), where ? '' : n.topic || '沒分類'].filter(Boolean).join('　') }), n.text ? el('p', { style: 'margin:0 0 8px', text: short(n.text, 60) }) : '', noteFiles(n), link('看留言', function () { openNote(n.id); })); }, 'notes'));
+  }
+}
+/* ---------- 專案摘要：開發方向、現況、評估過的、相關筆記 ---------- */
+/* Claude 整理好寫進試算表；這裡只看、改、補答案。第一次打開專案才讀。 */
+var BRIEFS = null, BRIEF_ASK = null, BRIEF_BAD = '';
+function loadBriefs() {
+  if (BRIEF_ASK || !DB.can.todo) return;
+  BRIEF_ASK = server('getBriefs').then(function (out) { BRIEFS = out; BRIEF_ASK = null; if (view.name === 'project' && !busy && out.rows.some(function (r) { return r.project === String(view.id); })) redrawBrief(); }).catch(function (e) { BRIEF_BAD = reason(e); BRIEF_ASK = null; });
+}
+/* 晚一點讀到的摘要，不打斷正在填的東西。 */
+function redrawBrief() { var a = document.activeElement; if (document.querySelector('dialog[open], main form, .todoform') || a && a.matches('main input, main textarea, main select')) return; view.scroll = window.scrollY; draw(); }
+function putBrief(row) { BRIEFS.rows = BRIEFS.rows.map(function (r) { return r.id === row.id ? row : r; }); }
+/* 出處：點了跳到原本那一筆。那一筆不在了就只寫文字。 */
+function briefFrom(text, link_, p) {
+  var m = /^(\w+):(.*)$/.exec(link_), id = m && m[2], fn = null;
+  if (m && m[1] === 'todo') { var t = DB.todos.filter(function (x) { return x.id === id; })[0]; if (t) fn = function () { query.t = t.name; go({ name: 'todos' }); seen().card = t.open ? t.job.id : t.id; draw(); }; }
+  if (m && m[1] === 'contact') { var all = contactGroup().all, at = all.map(function (c) { return c.id; }).indexOf(id); if (at >= 0) fn = function () { query.t = undefined; SEEN['todos||'] = Object.assign(SEEN['todos||'] || { open: null, shown: {} }, { tab: 'all' }); SEEN['todos|people|'] = { open: null, shown: { peopleall: Math.floor(at / PAGE) + 1 }, card: id }; go({ name: 'todos', id: 'people' }); }; }
+  if (m && m[1] === 'price' && DB.can.price) fn = function () { projectHome().tab = 'price'; view.scroll = window.scrollY; draw(); var x = document.querySelector('.part'); if (x) x.scrollIntoView({ block: 'center' }); };
+  if (m && m[1] === 'note' && typeof openNote === 'function' && BOOK && BOOK.notes.some(function (n) { return n.id === id; })) fn = function () { openNote(id); };
+  return text ? el('span', {}, '出處：', fn ? link(text, fn) : text) : '';
+}
+function briefBox(p) {
+  if (!DB.can.todo) return '';
+  if (!BRIEFS && !BRIEF_BAD) loadBriefs();
+  var rows = BRIEFS ? BRIEFS.rows.filter(function (r) { return r.project === String(p.id); }) : [], notes = typeof notesOf === 'function' && DB.can.book ? notesOf(p.id).slice().reverse() : [];
+  if (!rows.length && !notes.length) return '';
+  var home = projectHome(), mem = home.brief && home.brief.id === p.id ? home.brief : home.brief = { id: p.id, open: false, sect: 'now' };
+  function kind(k) { return rows.filter(function (r) { return r.kind === k; }); }
+  var way = kind('方向'), now = kind('現況'), past = kind('評估過'), asks = kind('要補'), wait = asks.filter(function (r) { return r.state !== '已補'; }), at = rows.map(function (r) { return r.at; }).sort().pop() || '';
+  var later_ = at ? DB.todos.filter(function (t) { return t.pids.indexOf(p.id) >= 0 && t.stamp > at; }).length + (DB.can.price ? livePrices(p).filter(function (x) { return x.stamp > at; }).length : 0) + notes.filter(function (n) { return n.at > at; }).length : 0;
+  var box = el('section', { class: 'brief ' + (mem.open ? 'open' : 'closed'), 'aria-label': '摘要' });
+  function redraw() { view.scroll = window.scrollY; draw(); }
+  box.append(el('div', { class: 'briefhead' }, el('b', { text: '摘要' }), at ? el('span', { class: 'small', text: shortDate(at.slice(0, 10)) + ' 整理' + (later_ ? '，之後又有 ' + later_ + ' 筆' : '') }) : '', el('button', { type: 'button', class: 'link', 'aria-expanded': String(mem.open), text: mem.open ? '收起' : '看全部', on: { click: function () { mem.open = !mem.open; redraw(); } } })));
+  if (!mem.open) {
+    [way[0], now[0]].filter(Boolean).forEach(function (r) { box.append(line(r, true)); });
+    var rest = [now.length > 1 ? '現況還有 ' + (now.length - 1) + ' 件' : '', past.length ? '評估過 ' + past.length + ' 件' : '', notes.length ? '相關筆記 ' + notes.length + ' 則' : '', wait.length ? '要你補 ' + wait.length + ' 件' : ''].filter(Boolean).join('，');
+    if (rest) box.append(el('p', { class: 'small', text: rest }));
+    return box;
+  }
+  if (way.length) box.append(el('h3', { text: '開發方向' }), el('div', {}, way.map(function (r) { return line(r); })));
+  if (now.length) sect('now', '現況', now.length + ' 件', function () { return paged(now, 'bnow', function (r) { return line(r); }); });
+  if (past.length) sect('past', '評估過的', past.length + ' 件', function () { return paged(past, 'bpast', function (r) { return line(r); }); });
+  if (DB.can.book && typeof notesOf === 'function') sect('note', '相關筆記', notes.length + ' 則', function () {
+    return [notes.length ? paged(notes, 'bnote', function (n) { return el('div', { class: 'briefline' }, el('p', { text: short(n.text || n.files.join('、'), 80) }), el('div', { class: 'brieffrom' }, el('span', { text: n.who + '　' + noteTime(n.at) }), link('在筆記本打開', function () { openNote(n.id); }))); }) : el('p', { class: 'small', text: '還沒有。' }), el('button', { type: 'button', class: 'go line', style: 'margin-top:8px', text: '寫一則', on: { click: function () { SEEN['notebook||'] = { open: null, shown: {}, tab: 'say' }; go({ name: 'notebook', id: 'p:' + p.id }); } } })];
+  });
+  asks.forEach(function (r) { box.append(ask(r)); });
+  return box;
+
+  function sect(key, title, count, body) {
+    var on = mem.sect === key;
+    box.append(el('button', { type: 'button', class: 'briefsect', 'aria-expanded': String(on), on: { click: function () { mem.sect = on ? '' : key; redraw(); } } }, el('span', { text: title }), el('span', { text: count + ' ' + (on ? '▴' : '▾') })));
+    if (on) box.append(el('div', {}, body()));
+  }
+  function send(btn, warn, r, input, text) { sendJob(btn, warn, function () { return server('saveBrief', r.id, r.stamp, input); }, putBrief, text); }
+  function line(r, tight) {
+    var warn = el('div', {}), under = el('div', {}), tag = r.by ? el('span', { class: 'tag green', text: (r.by === BRIEFS.me ? '你' : r.by) + '改的' }) : r.guess ? el('span', { class: 'tag purple', text: '推測' }) : r.kind === '方向' ? el('span', { class: 'tag green', text: '已定' }) : '';
+    var main_ = el('p', {}, tag, r.title ? [el('b', { text: r.title }), '　'] : '', r.text);
+    if (tight) return el('div', { class: 'briefline' }, main_);
+    var edit = link('改', function () { if (under.firstChild) { under.textContent = ''; return; } under.append(form(r, under)); under.querySelector('textarea').focus(); }); edit.classList.add('edit'); edit.setAttribute('aria-label', '改：' + (r.title || short(r.text, 20)));
+    var swap = el('button', { type: 'button', class: 'go line', text: '換成新的', on: { click: function () { send(swap, warn, r, { act: 'swap' }, '換好了'); } } }), keep = link('留原本的', function () { send(keep, warn, r, { act: 'keep' }, '留原本的'); });
+    return el('div', { class: 'briefline' }, main_, el('div', { class: 'brieffrom' }, briefFrom(r.from, r.link, p), edit), r.fresh ? el('div', { class: 'briefnew' }, el('p', {}, el('b', { text: '有新紀錄：' }), r.fresh, r.freshFrom ? '（' + r.freshFrom + '）' : ''), el('div', { class: 'actions' }, swap, keep)) : '', warn, under);
+  }
+  function form(r, under) {
+    var title = el('input', { type: 'text', maxlength: 40 }), text = el('textarea', { rows: 3, maxlength: 500 }), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來', on: { click: function () { send(save, warn, r, { act: 'edit', title: title.value, text: text.value }, '改好了，之後整理不會蓋掉'); } } });
+    title.value = r.title; text.value = r.text;
+    return el('div', { class: 'todoform' }, r.kind === '方向' ? '' : el('label', {}, '標題（可以不填）', title), el('label', {}, '內容', text), warn, el('div', { class: 'actions', style: 'margin-top:8px' }, save, link('取消', function () { under.textContent = ''; })));
+  }
+  function ask(r) {
+    var under = el('div', {}), warn = el('div', {}), done = r.state === '已補';
+    var btn = link(done ? '改答案' : '回答', function () {
+      if (under.firstChild) { under.textContent = ''; return; }
+      var text = el('textarea', { rows: 3, maxlength: 500, 'aria-label': '答案' }), save = el('button', { type: 'button', class: 'go', text: '存起來', on: { click: function () { send(save, warn, r, { act: 'answer', text: text.value }, '記好了，下次整理會放進摘要'); } } });
+      text.value = done ? r.fresh : '';
+      under.append(el('div', { class: 'todoform' }, text, el('div', { class: 'actions', style: 'margin-top:8px' }, save, link('取消', function () { under.textContent = ''; })))); text.focus();
+    });
+    return el('div', { class: 'briefask' }, el('p', {}, el('b', { text: done ? '補好了：' : '要你補：' }), r.text), done ? el('p', { text: r.by + '：' + r.fresh }) : '', btn, warn, under);
+  }
+}
 /* ---------- 訪客留言 ---------- */
 GATE.guests = ['todo'];
 var GUESTS = null, GUEST_BAD = '', GUEST_ASK = null;
@@ -4734,7 +5051,7 @@ function showUpdate() {
 }
 
 /* ---------- 切換畫面 ---------- */
-var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, learn: showLearn, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccessIdle };
+var VIEWS = { search: showSearch, projects: showProjects, upload: showUpload, project: function () { showProject(view.id); }, asset: function () { showAsset(view.id); }, finance: showFinance, shares: showShares, todos: showTodos, building: showBuilding, guests: showGuests, notebook: showNotebook, learn: showLearn, loan: function () { showLoan(view.id); }, print: function () { showPrint(view.id); }, update: showUpdate, access: showAccessIdle };
 function draw() {
   if (!allowed(view.name)) view = { name: 'search' };
   main.textContent = '';
@@ -4757,7 +5074,7 @@ HOST.onBack(function (state) { if (!DB || busy) return; view = state && VIEWS[st
 server('getData').then(function (data) {
   document.getElementById('who').textContent = '登入者：' + data.name;
   HOST.ready();
-  DB = build(data);
+  DB = build(data); setTimeout(startBook, 0);
   document.querySelectorAll('[data-go]').forEach(function (b) { b.hidden = !allowed(b.dataset.go); });
   if (FIN && !DB.can.fin) { main.textContent = ''; main.append(el('p', { class: 'warn', text: '這個帳號沒有開放這裡的資料。' })); return; }
   draw(); if (allowed('guests')) loadGuests(); mark('資料讀完'); resumeShots(); startIdle(); if (FIN) { ; if (HOST.hello) HOST.hello(main); }
