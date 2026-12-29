@@ -3354,10 +3354,10 @@ function takeBook(out) {
 /* ---------- 「整理」按鈕：叫 Claude 整理，狀態由試算表讀回來 ---------- */
 var TIDY_TIMER = 0, TIDY_WAS = '';
 function tidyNow(scope) { return BOOK && BOOK.tidy.jobs.filter(function (j) { return j.busy && (!scope || j.scope === scope); }).pop(); }
-/* 還在整理就每 30 秒看一次；做完把摘要也重讀。 */
+/* 還在整理就每 15 秒看一次；做完把摘要也重讀。 */
 function watchTidy() {
   var j = tidyNow(); clearTimeout(TIDY_TIMER);
-  if (j && !(j.state === '已登記' && !BOOK.tidy.on)) TIDY_TIMER = setTimeout(function () { if (!document.hidden && ['notebook', 'project'].indexOf(view.name) >= 0) loadBook(); else watchTidy(); }, 30000);
+  if (j && !(j.state === '已登記' && !BOOK.tidy.on)) TIDY_TIMER = setTimeout(function () { if (!document.hidden && ['notebook', 'project'].indexOf(view.name) >= 0) loadBook(); else watchTidy(); }, 15000);
   if (TIDY_WAS && !(j && j.id === TIDY_WAS) && typeof loadBriefs === 'function') loadBriefs();
   TIDY_WAS = j ? j.id : '';
 }
@@ -3366,7 +3366,7 @@ function tidyLine(scope, more) {
   var j = BOOK && BOOK.tidy.jobs.filter(function (x) { return x.scope === scope; }).pop(); if (!j) return more ? el('p', { class: 'small tidy' }, more) : '';
   var who = noteTime(j.at) + ' ' + (j.who === BOOK.me ? '你' : j.who) + '按的', tag, text;
   if (j.late) { tag = ['late', '沒有回應']; text = who + '。等太久了，可以再按一次。'; }
-  else if (j.state === '已登記') { tag = ['blue', '已登記']; text = who + '。' + (BOOK.tidy.on && j.busy ? '已經叫 Claude 了，要等幾分鐘，好了這裡會變。' : BOOK.tidy.on ? '那時還沒接上 Claude，請再按一次。' : '還沒接上 Claude，不會自己開始，要跟 Claude 說「整理筆記」。'); }
+  else if (j.state === '已登記') { tag = ['blue', '已登記']; text = who + '。' + (BOOK.tidy.on && j.busy ? '已經叫 Claude 了，大約一兩分鐘，好了這裡會變。' : BOOK.tidy.on ? '那時還沒接上 Claude，請再按一次。' : '還沒接上 Claude，不會自己開始，要跟 Claude 說「整理筆記」。'); }
   else if (j.state === '整理中') { tag = ['blue', '整理中']; text = who + '。' + noteTime(j.begun || j.at) + ' 開始，好了這裡會變。'; }
   else if (j.state === '整理好了') { tag = ['green', '整理好了']; text = noteTime(j.ended || j.at) + (j.note ? '，' + j.note : ''); }
   else { tag = ['late', '沒做成']; text = who + '。' + j.note; }
