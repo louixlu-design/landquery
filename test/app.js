@@ -202,7 +202,7 @@ var HOST = (function () {
     google.accounts.id.disableAutoSelect(); token = ''; claims = {}; uncover();
     cover = home; document.body.prepend(home); home.scrollTop = 0; step('不在名單，回到訪客區');
     // 對訪客只說歡迎，不提名單、不顯示信箱；登錯帳號的人可以按旁邊的小字換
-    var again = signIn(FIN ? '這個帳號不能進來。' : '歡迎你來！有想問的，往下拉留言給我們。');
+    var again = signIn(FIN || !document.getElementById('ask') ? '這個帳號不能進來。' : '歡迎你來！有想問的，往下拉留言給我們。');
     home.querySelector('.note').append(el('button', { type: 'button', class: 'swap', text: '換帳號', on: { click: function (e) { e.target.remove(); home.querySelector('.enter').click(); } } }));
     home.dispatchEvent(new Event('gift'));
     return again;
@@ -265,57 +265,6 @@ var HOST = (function () {
       who.append(' ', link('登出', this.leave));
     }
   };
-})();
-/*  首頁的留言表單。免登入，只送出這一筆，看不到別人的留言。 */
-(function () {
-  var form = document.getElementById('ask');
-  if (!form) return;
-  var btn = form.querySelector('[type=submit]'), msg = form.querySelector('.askmsg'), id = '';
-  function newId() { return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
-  function say(text, bad) { msg.textContent = text; msg.className = 'askmsg' + (bad ? ' bad' : ''); }
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    if (btn.disabled) return;
-    var f = form.elements;
-    id = id || newId();   // 沒送成功再按一次，用同一個號碼，後端不會記成兩筆
-    btn.disabled = true; say('送出中…');
-    fetch(window.APP_CONFIG.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ guest: { id: id, name: f.who.value, phone: f.phone.value, ask: f.ask.value, web: f.web.value } }) })
-      .then(function (r) { return r.json(); }).then(function (out) {
-        if (!out.value || !out.value.ok) { say(out.value && out.value.say || '沒有送出去，請直接打電話給我們。', true); return; }
-        id = ''; form.reset(); say('收到了，謝謝你。我們會打電話跟你聯絡。');
-      }).catch(function () { say('沒有送出去，請檢查網路再按一次。', true); })
-      .then(function () { btn.disabled = false; });
-  });
-})();
-/*  首頁的小禮物：免登入，打開出現一句祝福語，不送出也不記錄任何東西。
-   名單外的人登入後也會看到同一個（host-github.js 的 turnAway 送出 gift 事件）。 */
-(function () {
-  var box = document.getElementById('gift'), cover = document.getElementById('cover');
-  if (!box || !box.showModal) return;   // 太舊的瀏覽器沒有 dialog，就不顯示按鈕
-  var wishes = JSON.parse(cover.getAttribute('data-wishes')), before = -1, entry = cover.querySelector('.giftbtn');
-  function $(s) { return box.querySelector(s); }
-  function show() {
-    box.classList.remove('open'); $('.wish').textContent = '';
-    $('.giftbox').disabled = false; $('.giftopen').hidden = false; $('.giftsay').hidden = true;
-    if (!box.open) box.showModal();
-    $('.giftopen').focus();
-  }
-  function unwrap() {
-    if (box.classList.contains('open')) return;
-    var n = Math.floor(Math.random() * (wishes.length - (before < 0 ? 0 : 1)));
-    if (before >= 0 && n >= before) n++;   // 不連續出現同一句
-    before = n;
-    $('.wish').textContent = wishes[n]; box.classList.add('open');
-    $('.giftbox').disabled = true; $('.giftopen').hidden = true; $('.giftsay').hidden = false; $('.giftsay').focus();
-  }
-  entry.hidden = false;
-  entry.addEventListener('click', show);
-  cover.addEventListener('gift', function () { $('.gifthint').textContent = '歡迎你來，送你一份小禮物'; show(); });
-  $('.giftbox').addEventListener('click', unwrap);
-  $('.giftopen').addEventListener('click', unwrap);
-  $('.giftx').addEventListener('click', function () { box.close(); });
-  $('.giftsay').addEventListener('click', function () { box.close(); document.getElementById('ask').scrollIntoView(); });
 })();
 
 function server(fn) {
