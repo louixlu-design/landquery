@@ -1374,7 +1374,8 @@ function words(text) {
   return el('div', { class: 'story' }, text.split(/(https?:\/\/[^\s）)」]+)/).map(function (s) { return /^https?:\/\//.test(s) ? el('a', { href: s, target: '_blank', rel: 'noopener noreferrer', text: s }) : s; }));
 }
 var MARKS = { '等待': 'blue', '確認': 'purple', '瑕疵': 'red' };
-function markTag(t) { return t.mark ? el('span', { class: 'tag ' + MARKS[t.mark], text: t.mark }) : ''; }
+/* 做完的只換顯示，名稱裡的標籤不動，改回未完成時原本的標籤就回來 */
+function markTag(t) { var done = t.state === '完成'; return t.mark ? el('span', { class: 'tag ' + (done ? 'green' : MARKS[t.mark]), text: done ? '完成' : t.mark }) : ''; }
 function short(text, n) { text = text.split('\n')[0]; return text.length > n ? text.slice(0, n) + '…' : text; }
 /* 一張卡：點標題打開，一次開一張。記住開著哪一張，存完重畫時還在。 */
 function card(key, head, sub, body, opt) {
