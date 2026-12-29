@@ -43,7 +43,7 @@ function show(main, v) {
     return el('tr', {}, td(kind), td(r.place), td(r.no), td(r.zone), td(r.use), td(r.share >= 0.9995 ? '100%' : num(r.share * 100, 1) + '%', 1), td(num(r.held, 2), 1));
   });
   main.textContent = '';
-  main.append(el('h1', { text: '土地資料', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: '提供給：' + v.to + '　資料日期 ' + day(v.date) }),
+  main.append(el('h1', { text: '土地資料', style: 'margin-bottom:4px' }), el('p', { class: 'sub', text: '資料日期 ' + day(v.date) }),
     el('div', { class: 'stats' }, stat('區域', v.town), stat('地段', v.section), bank ? '' : stat('待售坪數（坪）', num(v.land, 2)), v.ask ? stat('每坪開價（元/坪）', num(v.ask, 0)) : ''),
     el('div', { class: 'stats' }, stat('土地面積（坪）', num(v.land, 2)), stat('房屋面積（坪）', v.house ? num(v.house, 2) : '無'), v.total ? stat('總價（元）', num(v.total, 0)) : ''),
     v.house && !bank ? el('p', { class: 'small', text: '房屋面積只做記錄，不計入待售坪數。' }) : '',
@@ -70,7 +70,7 @@ function showFile(f) {
   function make(tag, cls, words) { var e = document.createElement(tag); if (cls) e.className = cls; if (words) e.textContent = words; return e; }
   var top = make('div', 'filetop'), down = make('a', 'go', '下載 PDF');
   down.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })); down.download = f.name;
-  main.textContent = ''; top.append(make('p', '', (f.to ? '提供給：' + f.to + '　' : '') + '資料日期 ' + f.name.slice(0, 10).replace(/-/g, '/')), down); main.append(top);
+  main.textContent = ''; top.append(make('p', '', '資料日期 ' + f.name.slice(0, 10).replace(/-/g, '/')), down); main.append(top);
   while ((m = find.exec(text))) {
     var from = m.index + m[0].length, img = make('img', 'filepage');
     img.alt = '第 ' + (++n) + ' 頁'; img.src = URL.createObjectURL(new Blob([bytes.subarray(from, from + Number(m[1]))], { type: 'image/jpeg' })); main.append(img);

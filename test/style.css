@@ -214,6 +214,7 @@ select { max-width: 100%; } .form label { min-width: 0; max-width: 100%; }
 }
 
 .loss { color: #A32A2A; } .dealat { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 4px 20px 12px 0; vertical-align: middle; } .dealat select { min-height: 44px; font-size: 16px; } .dealat input { width: 20px; height: 20px; }
+.gave { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; padding: 4px 0; border-bottom: 1px solid #E6EAE7; } .gave b, .gave span { min-width: 0; overflow-wrap: anywhere; } .gave .link { margin-left: auto; min-height: 44px; } .giveto { margin: 0 0 12px; } .giveto p { margin: 4px 0; }
 .costact { align-items: center; gap: 4px 14px; } .costnum { font-variant-numeric: tabular-nums; } .filling .form { margin: 8px 0; } .filling .hint { margin: 0; }
 div.addfee h3 { margin: 0; font-size: 16px; } .todobody > div.addfee { padding: 16px 18px; border: 1px solid #D9DFDB; border-radius: 8px; background: #fff; }
 .pdfing { position: fixed; left: -10000px; top: 0; width: 794px; }
