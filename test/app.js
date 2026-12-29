@@ -3868,6 +3868,18 @@ function costPart(F, p, body) {
   if (canFill()) body.append(addFee(p));
   body.append(el('p', { class: 'small', style: 'margin-top:16px', text: '「還沒填」是空白，0 是有填、金額是 0。' + (canFill() ? '在這裡填的不會改到 Access，更新 Access 也不會蓋掉。' : '資料來自 Access，這裡只能看。') }));
 }
+
+/* ---------- 列印那頁：從電腦加一張規劃圖 ---------- */
+/* 先在這裡打開看過沒問題，再存到專案的「規劃圖」資料夾，下次直接勾。回傳 { m 清單的一項, pic 畫好的頁 }。 */
+async function addPlan(p, file) {
+  if (file.size > MAX_BYTES) throw new Error('檔案超過 10 MB。');
+  var type = /\.pdf$/i.test(file.name) ? 'application/pdf' : /\.png$/i.test(file.name) ? 'image/png' : /\.jpe?g$/i.test(file.name) ? 'image/jpeg' : '';
+  if (!type) throw new Error('只能加 PDF、JPG、PNG。CAD 檔請先另存成 PDF。');
+  var base64 = await toBase64(file), pic = await drawMap({ type: type, base64: base64 }, true), m = await server('savePlan', p.id, file.name, base64);
+  m.plan = true; PRINT_MAPS[p.id + '|' + m.key] = Promise.resolve(pic);
+  await mapsOf(p).then(function (d) { d.plans = [m].concat(d.plans || []); }, function () {});
+  return { m: m, pic: pic };
+}
 /* ---------- 分享：做成 PDF、存雲端、複製網址或傳檔案 ---------- */
 /* 簡稱要用到才讀，讀過就留著。沒取簡稱的，先用專案名稱湊。 */
 var SHORTS = null;
@@ -4039,18 +4051,6 @@ function sentBox(r, blob, kind, scan) {
   if (r.folder) more.append(el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(r.folder)), target: '_blank', rel: 'noopener', text: '打開雲端資料夾' }));
   box.append(more, msg);
   return box;
-}
-
-/* ---------- 列印那頁：從電腦加一張規劃圖 ---------- */
-/* 先在這裡打開看過沒問題，再存到專案的「規劃圖」資料夾，下次直接勾。回傳 { m 清單的一項, pic 畫好的頁 }。 */
-async function addPlan(p, file) {
-  if (file.size > MAX_BYTES) throw new Error('檔案超過 10 MB。');
-  var type = /\.pdf$/i.test(file.name) ? 'application/pdf' : /\.png$/i.test(file.name) ? 'image/png' : /\.jpe?g$/i.test(file.name) ? 'image/jpeg' : '';
-  if (!type) throw new Error('只能加 PDF、JPG、PNG。CAD 檔請先另存成 PDF。');
-  var base64 = await base64Of(file), pic = await drawMap({ type: type, base64: base64 }, true), m = await server('savePlan', p.id, file.name, base64);
-  m.plan = true; PRINT_MAPS[p.id + '|' + m.key] = Promise.resolve(pic);
-  await mapsOf(p).then(function (d) { d.plans = [m].concat(d.plans || []); }, function () {});
-  return { m: m, pic: pic };
 }
 
 /* ---------- 對外分享那頁：存過的 PDF ---------- */
