@@ -3462,10 +3462,11 @@ function printName(list, kind, to, shorts) {
 var PRINT_MAPS = {};
 function mapPages(pid, m) {
   var k = pid + '|' + m.key;
-  if (!PRINT_MAPS[k]) { PRINT_MAPS[k] = server('getMap', pid, m.key, true).then(drawMap); PRINT_MAPS[k].catch(function () { delete PRINT_MAPS[k]; }); }
+  if (!PRINT_MAPS[k]) { PRINT_MAPS[k] = server('getMap', pid, m.key, true).then(function (f) { return drawMap(f, m.plan); }); PRINT_MAPS[k].catch(function () { delete PRINT_MAPS[k]; }); }
   return PRINT_MAPS[k];
 }
-async function drawMap(file) {
+/* plan 是自己畫的規劃圖：每一頁都要；內容由人看過，一律提醒。不小心選到謄本的，擋下來。 */
+async function drawMap(file, plan) {
   if (/^image\//.test(file.type)) {
     var img = new Image(); img.src = picSrc(file);
     try { await img.decode(); } catch (e) { throw new Error('這種圖檔網頁印不出來，請換成 PDF。'); }
@@ -3477,19 +3478,24 @@ async function drawMap(file) {
       var page = await doc.getPage(i), items = (await page.getTextContent()).items.filter(function (t) { return t.str.trim(); });
       all.push({ page: page, items: items, text: items.map(function (t) { return t.str; }).join('') });
     }
+    if (plan) {
+      if (all.length > 10) throw new Error('這份有 ' + all.length + ' 頁，規劃圖最多 10 頁。');
+      if (all.some(function (x) { return /土地登記第.類謄本|所有權部|[A-Z][12]\d{8}/.test(x.text.replace(/\s/g, '')); })) throw new Error('這份裡面有謄本的內容或身分證號，不能附給別人。');
+    }
     // 有的後面還有界址坐標表，只要圖
-    var maps = all.filter(function (x) { return /地籍圖謄本/.test(x.text); }), out = { unsure: false, pages: [] };
+    var maps = plan ? all : all.filter(function (x) { return /地籍圖謄本/.test(x.text); }), out = { unsure: false, pages: [] };
     if (!maps.length) maps = all;
-    for (var n = 0; n < maps.length; n++) out.pages.push(await drawPage(maps[n], out));
+    for (var n = 0; n < maps.length; n++) out.pages.push(await drawPage(maps[n], out, plan));
+    if (plan) out.unsure = true;
     return out;
   } finally { doc.destroy(); }
 }
-async function drawPage(x, out) {
+async function drawPage(x, out, plan) {
   var one = x.page.getViewport({ scale: 1 }), view = x.page.getViewport({ scale: 2400 / Math.max(one.width, one.height) }), c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = Math.round(view.width); c.height = Math.round(view.height);
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
   await x.page.render({ canvasContext: g, viewport: view }).promise;
-  var foot = x.items.filter(function (t) { return /網路申領|自行列印|種類碼|查驗/.test(t.str); }), a4 = Math.abs(view.height / view.width - 297 / 210) < 0.01;
+  var foot = x.items.filter(function (t) { return (plan ? /網路申領|自行列印|種類碼/ : /網路申領|自行列印|種類碼|查驗/).test(t.str); }), a4 = Math.abs(view.height / view.width - 297 / 210) < 0.01;
   if (foot.length || (a4 && /地籍圖謄本/.test(x.text))) {
     var top = Math.min.apply(null, [c.height * 0.951].concat(foot.map(function (t) { return view.convertToViewportPoint(t.transform[4], t.transform[5] + (t.height || 8))[1]; })));
     g.fillStyle = '#fff'; g.fillRect(0, Math.floor(top), c.width, c.height); g.fillRect(c.width * 0.775, c.height * 0.058, c.width * 0.157, c.height * 0.107);
@@ -3512,15 +3518,15 @@ function pickMaps(p, maps) {
   });
   return on;
 }
-/* 直的 A4 照原本大小，圖上的比例尺才會準；其他的縮到一頁放得下 */
-function mapPaper(pic) { return el('div', { class: 'pmap' }, el('img', { src: pic.src, alt: '地籍圖', class: Math.abs(pic.h / pic.w - 297 / 210) < 0.01 ? null : 'fit' })); }
+/* A4 照原本大小，圖上的比例尺才會準；其他的縮到一頁放得下。橫的圖用橫的紙 */
+function mapPaper(pic) { var wide = pic.w > pic.h, long = Math.max(pic.w, pic.h) / Math.min(pic.w, pic.h); return el('div', { class: 'pmap' + (wide ? ' wide' : '') }, el('img', { src: pic.src, alt: '附圖', class: Math.abs(long - 297 / 210) < 0.01 ? null : 'fit' })); }
 function showPrint(id) {
   var first = DB.project[id];
   if (!first) { go({ name: 'projects' }); return; }
   var mem = seen(), keep = mem.keep || {}, kind = mem.kind || 'sale'; mem.keep = null; mem.more = mem.more || []; mem.maps = mem.maps || {};
   // 要印的專案。maps 是可以附的地籍圖，none 是沒有圖的原因
   var list = [first].concat(mem.more.map(function (n) { return DB.project[n]; })).map(function (p) { return { p: p, data: printData(p), maps: [], ready: !p.lands.length, none: p.lands.length ? '' : '沒有土地，不附地籍圖', fail: '' }; }), many = list.length > 1;
-  var to = el('input', { type: 'text', maxlength: 40, placeholder: '可以不填，例如：王先生' }), price = el('input', { type: 'checkbox' }), only = el('input', { type: 'checkbox' }), pick = el('div', {}), warn = el('p', { class: 'warn', role: 'status' }), mapBox = el('div', {}), got = {}, withMap = el('input', { type: 'checkbox' }), mapText = el('span', { text: '附上地籍圖' }), sheet = el('div', { class: 'sheet' });
+  var to = el('input', { type: 'text', maxlength: 40, placeholder: '可以不填，例如：王先生' }), price = el('input', { type: 'checkbox' }), only = el('input', { type: 'checkbox' }), pick = el('div', {}), warn = el('p', { class: 'warn', role: 'status' }), mapBox = el('div', {}), got = {}, withMap = el('input', { type: 'checkbox' }), mapText = el('span', { text: '附上地籍圖、規劃圖' }), sheet = el('div', { class: 'sheet' });
   var btn = el('button', { type: 'button', class: 'go', text: '列印或存成 PDF' }), share = null, name = null, shorts = {}, sent = el('div', {}), ask = el('span', { text: '印出開價和總價' });
   // 改開價、加專案都會重畫，填好的留著
   to.value = keep.to || ''; price.checked = keep.price !== false; only.checked = keep.only === true; withMap.checked = mem.withMap !== false;
@@ -3536,21 +3542,44 @@ function showPrint(id) {
   function paintMaps() {
     var use = chosen(), wait = false, all = allMaps(), ready = list.every(function (x) { return x.ready; });
     mapBox.textContent = '';
-    if (withMap.checked && all.length > 1) mapBox.append(el('div', { class: 'form', style: 'margin-top:0' }, all.map(function (u) {
-      var tick = el('input', { type: 'checkbox' }); tick.checked = !!u.on[u.m.key];
-      tick.addEventListener('change', function () { u.on[u.m.key] = tick.checked; paint(); });
-      return el('label', { class: 'tick' }, tick, ' ', el('span', { text: u.m.name.replace(/\.\w+$/, '') }));
-    })));
-    if (withMap.checked && many) list.forEach(function (x) { if (x.none && all.length) mapBox.append(el('p', { class: 'small', text: x.p.title + '：' + x.none })); });
+    /* 一個專案一塊，裡面地籍圖和規劃圖分開，各自勾 */
+    function group(x, plan) {
+      var some = x.maps.filter(function (m) { return !!m.plan === plan; }), on = mem.maps[x.p.id];
+      return el('div', { class: 'pickmaps', role: 'group', 'aria-label': (many ? x.p.title + ' ' : '') + (plan ? '規劃圖' : '地籍圖') }, el('b', { text: plan ? '規劃圖' : '地籍圖' }), some.map(function (m) {
+        var tick = el('input', { type: 'checkbox' }); tick.checked = !!on[m.key];
+        tick.addEventListener('change', function () { on[m.key] = tick.checked; paint(); });
+        return el('label', { class: 'tick' }, tick, ' ', el('span', { text: m.name.replace(/\.\w+$/, '') }));
+      }), some.length ? '' : el('p', { class: 'small', text: plan ? '還沒有。' : x.none || '雲端還沒有這個專案的地籍圖' }), plan && typeof addPlan === 'function' ? addButton(x) : '', plan && added && added.id === x.p.id ? el('p', { class: added.cls, role: 'status', text: added.text }) : '');
+    }
+    if (withMap.checked && ready) list.forEach(function (x) {
+      mapBox.append(el('div', { class: 'mapset' }, many ? el('h3', { text: x.p.title }) : '', x.p.lands.length ? el('div', { class: 'maptwo' }, group(x, false), group(x, true)) : el('p', { class: 'small', text: x.none })));
+    });
     use.forEach(function (u) {
       var g = got[u.key];
       if (!g) { wait = true; got[u.key] = 'wait'; mapPages(u.p.id, u.m).then(function (v) { got[u.key] = v; }, function (e) { got[u.key] = { error: reason(e) }; }).then(function () { if (btn.isConnected) paint(); }); }
       else if (g === 'wait') wait = true;
-      else if (g.error) mapBox.append(el('p', { class: 'warn', role: 'alert' }, '這張地籍圖讀不到，不會印出來：' + u.m.name + '。' + g.error + ' ', link('再試一次', function () { delete got[u.key]; paint(); })));
+      else if (g.error) mapBox.append(el('p', { class: 'warn', role: 'alert' }, '這張圖讀不到，不會印出來：' + u.m.name + '。' + g.error + ' ', link('再試一次', function () { delete got[u.key]; paint(); })));
+      else if (u.m.plan) mapBox.append(el('p', { class: 'warn', role: 'status', text: '「' + u.m.name + '」是規劃圖，系統不會幫你遮內容。請往下看過圖上沒有不該給的再給出去。' }));
       else if (g.unsure) mapBox.append(el('p', { class: 'warn', role: 'status', text: '「' + u.m.name + '」是掃描檔，沒辦法自動遮掉姓名。請往下看過圖上沒有不該給的內容再印。' }));
     });
-    if (withMap.checked && !ready || wait) mapBox.append(el('p', { class: 'small', role: 'status', text: '地籍圖讀取中…' }));
+    if (withMap.checked && !ready || wait) mapBox.append(el('p', { class: 'small', role: 'status', text: '圖讀取中…' }));
     return wait || withMap.checked && !ready;
+  }
+  /* 從電腦或手機加一張規劃圖，加好就勾起來 */
+  var added = null;
+  function addButton(x) {
+    var input = el('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png', hidden: true, 'aria-label': '選規劃圖' }), b = el('button', { type: 'button', class: 'go line', text: '加一張規劃圖', 'aria-label': '加一張規劃圖到 ' + x.p.title });
+    b.addEventListener('click', function () { if (!busy) input.click(); });
+    input.addEventListener('change', async function () {
+      var file = input.files[0]; if (!file || busy) return;
+      busy = true; main.inert = true; b.textContent = '加入中…';
+      try {
+        var r = await addPlan(x.p, file); x.maps.push(r.m); mem.maps[x.p.id][r.m.key] = true; got[x.p.id + '|' + r.m.key] = r.pic;
+        added = { id: x.p.id, cls: 'good', text: '加好了，也存到這個專案的「規劃圖」，下次直接勾。' };
+      } catch (e) { added = { id: x.p.id, cls: 'warn', text: '沒有加成功：' + reason(e) }; }
+      main.inert = false; busy = false; if (sheet.isConnected) paint();
+    });
+    return el('span', {}, b, input);
   }
   function paint() {
     sent.textContent = '';   // 內容改了，剛才存的那份就不是現在這份
@@ -3565,7 +3594,7 @@ function showPrint(id) {
     sheet.append(paper()); mapSheets().forEach(function (x) { sheet.append(x); }); fit();
   }
   /* 手機螢幕比 A4 窄，整張縮小，看到的就是印出來的 */
-  function fit() { [].forEach.call(sheet.children, function (x) { if (x.tagName !== 'P') x.style.zoom = Math.min(1, sheet.clientWidth / 794); }); }
+  function fit() { [].forEach.call(sheet.children, function (x) { if (x.tagName !== 'P') x.style.zoom = Math.min(1, sheet.clientWidth / (x.classList.contains('wide') ? 1123 : 794)); }); }
   btn.addEventListener('click', async function () {
     var old = document.title, out = el('div', { id: 'printing' }, paper(), mapSheets());
     btn.disabled = true; document.body.append(out);
@@ -3612,16 +3641,18 @@ function showPrint(id) {
     el('p', { class: 'small', text: share ? '按「分享」會存一份到雲端，再選要給網址還是傳檔案。要印在紙上，按「列印或存成 PDF」。' : '要傳給人：按下去後，「目的地」選「另存為 PDF」，再用 LINE 或信件傳。手機在列印畫面按分享，也能傳 PDF。' }), sheet);
   if (lack.length === list.length) { price.checked = false; price.disabled = true; ask.textContent = many ? '這些專案都沒填開價，所以不印價錢' : '這個專案沒填開價，所以不印價錢'; }
   else if (lack.length) { only.checked = false; only.disabled = true; }
-  /* 全部都沒有圖才關掉「附上地籍圖」 */
+  /* 都沒有土地才關掉；沒有圖的還可以自己加 */
   function mapsDone() {
-    if (list.every(function (x) { return x.ready && !x.maps.length; })) { withMap.checked = false; withMap.disabled = true; mapText.textContent = many ? '這幾個專案都沒有地籍圖可以附' : first.lands.length ? list[0].none : '沒有土地，不附地籍圖'; }
+    if (list.every(function (x) { return x.ready && !x.maps.length && (typeof addPlan !== 'function' || !x.p.lands.length); })) { withMap.checked = false; withMap.disabled = true; mapText.textContent = many ? '這幾個專案都沒有圖可以附' : first.lands.length ? list[0].none : '沒有土地，不附地籍圖'; }
   }
   list.forEach(function (x) {
     if (!x.ready) mapsOf(x.p).then(function (d) {
       // 註記一類的不給外人
-      var maps = d.maps.filter(function (m) { return !/一類/.test(m.name); }); mem.maps[x.p.id] = mem.maps[x.p.id] || pickMaps(x.p, maps); x.maps = maps;
-      if (!maps.length) x.none = d.warn ? '地籍圖這次沒讀到，請重新整理' : d.maps.length ? '地籍圖都是一類的，不附' : '雲端還沒有這個專案的地籍圖';
-    }, function (e) { x.none = '地籍圖沒讀到：' + reason(e); }).then(function () { x.ready = true; mapsDone(); if (sheet.isConnected) paint(); });
+      var maps = d.maps.filter(function (m) { return !/一類/.test(m.name); }); mem.maps[x.p.id] = mem.maps[x.p.id] || pickMaps(x.p, maps);
+      // 規劃圖排後面，不預先勾
+      maps = maps.concat((d.plans || []).map(function (m) { m.plan = true; return m; })); x.maps = maps;
+      if (!maps.some(function (m) { return !m.plan; })) x.none = d.warn ? '地籍圖這次沒讀到，請重新整理' : d.maps.length ? '地籍圖都是一類的，不附' : '雲端還沒有這個專案的地籍圖';
+    }, function (e) { x.none = '圖沒讀到：' + reason(e); mem.maps[x.p.id] = mem.maps[x.p.id] || {}; }).then(function () { x.ready = true; mapsDone(); if (sheet.isConnected) paint(); });
     if (!x.data.rights) server('previewShare', { project: x.p.id, name: '列印', kind: '含開價和抵押', until: x.data.date }).then(function (v) { x.data.rights = v.rights; }, function (e) { x.fail = '抵押設定讀不到：' + reason(e); }).then(function () { if (sheet.isConnected && kind === 'set') paint(); });
   });
   mapsDone(); paint();
@@ -3842,15 +3873,15 @@ function pdfPages(blocks) {
   }
   return pages;
 }
-function pdfCanvas() {
+function pdfCanvas(wide) {
   var c = document.createElement('canvas'), g = c.getContext('2d');
-  c.width = Math.round(PDF_W * PDF_SCALE); c.height = Math.round(PDF_H * PDF_SCALE);
+  c.width = Math.round((wide ? PDF_H : PDF_W) * PDF_SCALE); c.height = Math.round((wide ? PDF_W : PDF_H) * PDF_SCALE);
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(PDF_SCALE, PDF_SCALE);
   return { c: c, g: g };
 }
 async function pdfJpeg(x) {
   var blob = await new Promise(function (ok) { x.c.toBlob(ok, 'image/jpeg', 0.86); }), w = x.c.width, h = x.c.height;
-  if (!blob) throw new Error('這台裝置記憶體不夠，做不出 PDF。請少勾幾張地籍圖，或改用「列印」。');
+  if (!blob) throw new Error('這台裝置記憶體不夠，做不出 PDF。請少勾幾張圖，或改用「列印」。');
   x.c.width = x.c.height = 0;   // 手機記憶體小，畫完就放掉
   return { data: new Uint8Array(await blob.arrayBuffer()), w: w, h: h };
 }
@@ -3863,8 +3894,8 @@ function pdfFile(pics) {
   obj(1, '<</Type/Catalog/Pages 2 0 R>>');
   obj(2, '<</Type/Pages/Count ' + pics.length + '/Kids[' + pics.map(function (p, i) { return (3 + i * 3) + ' 0 R'; }).join(' ') + ']>>');
   pics.forEach(function (p, i) {
-    var n = 3 + i * 3, draw = enc.encode('q 595.28 0 0 841.89 0 0 cm /I Do Q');
-    obj(n, '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</I ' + (n + 1) + ' 0 R>>>>/Contents ' + (n + 2) + ' 0 R>>');
+    var n = 3 + i * 3, box = p.w > p.h ? ['841.89', '595.28'] : ['595.28', '841.89'], draw = enc.encode('q ' + box[0] + ' 0 0 ' + box[1] + ' 0 0 cm /I Do Q');
+    obj(n, '<</Type/Page/Parent 2 0 R/MediaBox[0 0 ' + box.join(' ') + ']/Resources<</XObject<</I ' + (n + 1) + ' 0 R>>>>/Contents ' + (n + 2) + ' 0 R>>');
     obj(n + 1, '<</Type/XObject/Subtype/Image/Width ' + p.w + '/Height ' + p.h + '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ' + p.data.length + '>>', p.data);
     obj(n + 2, '<</Length ' + draw.length + '>>', draw);
   });
@@ -3886,15 +3917,15 @@ async function makePdf(paper, maps) {
       pics.push(await pdfJpeg(x));
     }
     for (var m = 0; m < maps.length; m++) {
-      var img = maps[m].querySelector('img'), y = pdfCanvas(), pad = img.classList.contains('fit') ? 38 : 0;
+      var img = maps[m].querySelector('img'), wide = maps[m].classList.contains('wide'), y = pdfCanvas(wide), W = wide ? PDF_H : PDF_W, H = wide ? PDF_W : PDF_H, pad = img.classList.contains('fit') ? 38 : 0;
       await img.decode();
-      var k = pad ? Math.min((PDF_W - 2 * pad) / img.naturalWidth, (PDF_H - 2 * pad) / img.naturalHeight) : PDF_W / img.naturalWidth, w = img.naturalWidth * k, t = img.naturalHeight * k;
-      y.g.drawImage(img, pad ? (PDF_W - w) / 2 : 0, pad ? (PDF_H - t) / 2 : 0, w, t);
+      var k = pad ? Math.min((W - 2 * pad) / img.naturalWidth, (H - 2 * pad) / img.naturalHeight) : W / img.naturalWidth, w = img.naturalWidth * k, t = img.naturalHeight * k;
+      y.g.drawImage(img, pad ? (W - w) / 2 : 0, pad ? (H - t) / 2 : 0, w, t);
       pics.push(await pdfJpeg(y));
     }
   } finally { box.remove(); }
   var out = pdfFile(pics);
-  if (out.size > 9.5 * 1024 * 1024) throw new Error('PDF 有 ' + Math.ceil(out.size / 1048576) + ' MB，太大存不了。請少勾幾張地籍圖。');
+  if (out.size > 9.5 * 1024 * 1024) throw new Error('PDF 有 ' + Math.ceil(out.size / 1048576) + ' MB，太大存不了。請少勾幾張圖。');
   return out;
 }
 function base64Of(blob) { return new Promise(function (ok, fail) { var r = new FileReader(); r.onload = function () { ok(r.result.split(',')[1]); }; r.onerror = function () { fail(new Error('PDF 讀不出來，請再試一次。')); }; r.readAsDataURL(blob); }); }
@@ -3923,7 +3954,7 @@ function sentBox(r, blob, kind, scan) {
   function say(text, cls) { msg.textContent = ''; msg.append(el('p', { class: cls || null, text: text })); }
   try { can = !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { can = false; }
   var box = el('div', { class: 'sent' }, el('h2', { text: r.name }), el('p', { class: 'small', text: '已存到雲端「輸出檔案」。' + (r.prices.length ? '開價也記好了。' : r.same ? '今天給他的同一個價錢已經記過，沒有重複記。' : '') }), r.priceError ? el('p', { class: 'warn', text: r.priceError }) : '',
-    scan ? el('p', { class: 'warn', text: '附的地籍圖是掃描檔，沒辦法自動遮姓名。請先看過圖上沒有不該給的內容，再給出去。' }) : '');
+    scan ? el('p', { class: 'warn', text: '附的圖有規劃圖或掃描檔，系統沒辦法自動遮姓名。請先看過圖上沒有不該給的內容，再給出去。' }) : '');
   if (r.code) {
     var until = el('input', { type: 'date', min: later(0), max: r.max }), copy = el('button', { type: 'button', class: 'go', text: '複製網址' });
     until.value = r.until;
@@ -3947,6 +3978,18 @@ function sentBox(r, blob, kind, scan) {
   if (r.folder) more.append(el('a', { href: gUrl('https://drive.google.com/drive/folders/' + encodeURIComponent(r.folder)), target: '_blank', rel: 'noopener', text: '打開雲端資料夾' }));
   box.append(more, msg);
   return box;
+}
+
+/* ---------- 列印那頁：從電腦加一張規劃圖 ---------- */
+/* 先在這裡打開看過沒問題，再存到專案的「規劃圖」資料夾，下次直接勾。回傳 { m 清單的一項, pic 畫好的頁 }。 */
+async function addPlan(p, file) {
+  if (file.size > MAX_BYTES) throw new Error('檔案超過 10 MB。');
+  var type = /\.pdf$/i.test(file.name) ? 'application/pdf' : /\.png$/i.test(file.name) ? 'image/png' : /\.jpe?g$/i.test(file.name) ? 'image/jpeg' : '';
+  if (!type) throw new Error('只能加 PDF、JPG、PNG。CAD 檔請先另存成 PDF。');
+  var base64 = await base64Of(file), pic = await drawMap({ type: type, base64: base64 }, true), m = await server('savePlan', p.id, file.name, base64);
+  m.plan = true; PRINT_MAPS[p.id + '|' + m.key] = Promise.resolve(pic);
+  await mapsOf(p).then(function (d) { d.plans = [m].concat(d.plans || []); }, function () {});
+  return { m: m, pic: pic };
 }
 
 /* ---------- 對外分享那頁：存過的 PDF ---------- */
