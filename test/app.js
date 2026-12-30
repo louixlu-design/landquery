@@ -2434,23 +2434,25 @@ function dropDown(label, options, now, changed, cls) {
   s.value = now || ''; if (changed) s.addEventListener('change', function () { changed(s.value); });
   return s;
 }
-/* 標題旁邊的下拉：一次只看一部分，左欄只列那一部分的。以後有「銷售」就在這裡加一行。 */
-var BUILD_PARTS = [['work', '工程', ['six', 'all', 'extra', 'plan', 'chart']], ['leads', '名單', ['leads']], ['pay', '請款', ['pay']], ['files', '文件', ['doc', 'loose', 'note']]];
+/* 標題旁邊的下拉：一次只看一部分，左欄只列那一部分的。 */
+var BUILD_PARTS = [['work', '工程', ['six', 'all', 'extra', 'plan', 'chart']], ['sales', '銷售', ['sales']], ['leads', '名單', ['leads']], ['pay', '請款', ['pay']], ['files', '文件', ['doc', 'loose', 'note']]];
 function partOf(where) { return BUILD_PARTS.filter(function (x) { return x[2].indexOf(where) >= 0; })[0] || BUILD_PARTS[0]; }
 function showBuilding() {
   var B = DB.building, ids = B.checks.map(function (c) { return c.pid; }).filter(function (v, i, a) { return a.indexOf(v) === i; }), pid = ids.indexOf(view.id) >= 0 ? view.id : ids[0];
   var p = DB.project[Number(pid)], name = p ? p.title.replace(/^\d+ /, '') : '建案', body = el('div', { class: 'todobody' }), top = el('div', {});
   if (B.error || !pid) { main.append(el('h1', { text: '建案' }), el('p', { class: 'warn', text: B.error ? '建案讀不出來：' + B.error : '還沒有建案資料。' })); return; }
   var checks = B.checks.filter(function (c) { return c.pid === pid; }), faults = B.faults.filter(function (f) { return f.pid === pid; }), pays = B.pays.filter(function (x) { return x.pid === pid && x.state === '未到'; }), docs = B.docs[pid] || [], notes = DB.notes.filter(function (n) { return n.on === '建案' && n.pids.indexOf(pid) >= 0; });
-  var g = sortBuild(checks, faults), six = firstSix(checks, faults, pays), plans = planLists(checks), home = buildHome(pid), where = view.tab || 'six', names = { six: '先處理', all: '全部', chart: '進度圖', extra: '追加', plan: '排程', pub: FLAT_PUB, none: FLAT_NONE, pay: '請款', leads: '客人名單', doc: '合約文件', loose: '未分類照片', note: 'Notion 說明' };
+  var g = sortBuild(checks, faults), six = firstSix(checks, faults, pays), plans = planLists(checks), home = buildHome(pid), where = view.tab || 'six', names = { six: '先處理', all: '全部', chart: '進度圖', extra: '追加', plan: '排程', pub: FLAT_PUB, none: FLAT_NONE, pay: '請款', leads: '客人名單', sales: '銷售', doc: '合約文件', loose: '未分類照片', note: 'Notion 說明' };
   var title = /^s:/.test(where) ? where.slice(2) : /^u:/.test(where) ? where.slice(2) + ' 戶' : names[where];
   var add = el('button', { type: 'button', class: 'go', text: '新增／追加', 'aria-expanded': 'false' }), lead = typeof showLeads === 'function' && hasLeads(pid);   // 客人名單在 leads.js，沒有那個檔就不出現
   if (where === 'leads' && !lead) { where = 'six'; title = names.six; }
+  var sale = typeof showSales === 'function' && hasSales(pid);   // 銷售在 sales.js
+  if (where === 'sales' && !sale) { where = 'six'; title = names.six; }
   if (lead) loadLeads();
   if (where === 'leads') add.textContent = '新增來客';
   var part = partOf(where), sub = part[0] === 'work' && part[2].indexOf(where) < 0;   // sub＝在「全部」裡選了某一戶或某個階段
   function open(key) { if (busy) return; CHECK_ASK = null; go({ name: 'building', id: pid, tab: key === 'six' ? undefined : key }); }
-  var parts = dropDown('看哪一部分', BUILD_PARTS.filter(function (x) { return x[0] !== 'leads' || lead; }).map(function (x) { return [x[0], x[1]]; }), part[0], function (k) { if (busy) { parts.value = part[0]; return; } open(BUILD_PARTS.filter(function (x) { return x[0] === k; })[0][2][0]); main.querySelector('.partpick').focus(); }, 'partpick');
+  var parts = dropDown('看哪一部分', BUILD_PARTS.filter(function (x) { return x[0] === 'leads' ? lead : x[0] === 'sales' ? sale : true; }).map(function (x) { return [x[0], x[1]]; }), part[0], function (k) { if (busy) { parts.value = part[0]; return; } open(BUILD_PARTS.filter(function (x) { return x[0] === k; })[0][2][0]); main.querySelector('.partpick').focus(); }, 'partpick');
   add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on && where === 'leads') { if (!LEADS) { add.setAttribute('aria-expanded', 'false'); toast('名單還在讀，等一下再按。'); return; } top.append(visitForm(function () { add.click(); })); top.querySelector('input').focus(); } else if (on) { top.append(checkForm({ pid: pid, stage: /^s:/.test(where) ? title : '', side: /^u:/.test(where) ? where.slice(2) : '', pub: where === 'pub', close: function () { add.click(); } })); top.querySelector('input').focus(); } });
   main.append(el('div', { class: 'headline' }, el('div', { class: 'parthead' }, el('h1', { text: name }), parts), part[0] === 'work' || part[0] === 'leads' ? el('div', { class: 'actions' }, add) : ''), pastBar(),
     ids.length > 1 ? pickBar('tabs', '換建案', ids.map(function (i) { return [i, DB.project[Number(i)] ? DB.project[Number(i)].title.replace(/^\d+ /, '') : i]; }), pid, function (i) { go({ name: 'building', id: i }); }) : '', shotNote('all', true), top, el('div', { class: part[2].length > 1 ? 'todos2' : 'todos2 one' }, part[2].length > 1 ? sideList() : '', body));
@@ -2464,6 +2466,7 @@ function showBuilding() {
     return el('div', {}, pick, nav);
   }
   if (where === 'leads') { showLeads(body, pid); return; }
+  if (where === 'sales') { showSales(body); return; }
   function none(text) { body.append(el('p', { text: text })); }
   var asked = CHECK_ASK && checks.filter(function (c) { return c.id === CHECK_ASK && c.state === '待查' && !openBad(c).length; })[0];
   if (asked) body.append(askCheck(asked)); else CHECK_ASK = null;
@@ -4557,7 +4560,7 @@ function fillLeads(box) {
       if (why) items = items.filter(function (p) { return p.why === (why === '?' ? '' : why); });
     }
     items = newest(items); list.append(bar);
-    if (tab === '已成交') list.append(el('p', { class: 'small', text: '只有名單和來客紀錄裡標成交的，賣了幾戶看銷控表。' }));
+    if (tab === '已成交') list.append(el('p', { class: 'small', text: '只有名單和來客紀錄裡標成交的，賣了幾戶看「銷售」。' }));
     list.append(items.length ? cards('lead' + tab, items, function (x) { return leadCard(x, tab === '要追' && x === items[0]); }) : el('p', { text: tab === '要追' ? '沒有要追的。' : '還沒有。' }));
   }
   /* 打數字就比電話，其他比姓名；來客紀錄沒有電話欄，比姓名和內容。 */
@@ -4618,6 +4621,77 @@ function visitForm(close) {
     sendLead(save, warn, function () { return server('addVisit', input).then(function (out) { var h = buildHome(LEADS.project); h.leadTab = '來客紀錄'; h.leadFind = ''; return out; }); }, '存好了：' + input.name.trim());
   });
   return el('div', { class: 'job addform' }, el('h2', { text: '新增來客' }), el('div', { class: 'todoform' }, el('label', {}, '姓名', name), el('label', {}, '看了什麼、說了什麼', text), el('label', {}, '結果', end), el('label', {}, '怎麼知道的', from), el('label', {}, '不喜歡的地方', against), el('label', { class: 'leadday' }, '哪天來的', day), warn, el('div', { class: 'actions' }, save, link('先不要', close))));
+}
+/* ---------- 建案的銷售：樓層圖，點一戶改狀態。資料點進來才讀，見 sales.gs ---------- */
+var SALES = null, SALES_ASK = null, SALES_AT = 0, SALES_BAD = '';
+function hasSales(pid) { return !SALES || SALES.project === pid; }
+function loadSales() {
+  if (SALES_ASK || (SALES && Date.now() - SALES_AT < 6e5)) return;
+  SALES_BAD = '';
+  SALES_ASK = server('getSales').then(function (out) { SALES = out; SALES_AT = Date.now(); }, function (e) { SALES_BAD = reason(e); }).then(function () {
+    SALES_ASK = null;
+    var box = document.querySelector('[data-salebox]'); if (box && !box.dataset.ready) fillSales(box);
+  });
+}
+/* 存好就重畫，下面那條可以復原。 */
+async function sendSale(button, warn, job, said) {
+  if (busy) return;
+  busy = true; if (button) button.disabled = true; if (warn) warn.textContent = '';
+  try {
+    var out = await inLine(job), undo = out.undo; SALES = out; SALES_AT = Date.now(); busy = false; view.scroll = window.scrollY;
+    if (view.name === 'building' && view.tab === 'sales') { buildHome(SALES.project).sale = ''; draw(); }
+    toast(said, undo ? function () { sendSale(null, null, function () { return server('undoSale', undo); }, '已復原：' + said.replace(/^[^：]*：/, '')); } : null);
+  } catch (e) {
+    busy = false; if (button) button.disabled = false;
+    if (warn) warn.append(el('p', { class: 'warn', role: 'alert', text: reason(e) })); else toast('沒有存成功：' + reason(e));
+  }
+}
+function showSales(body) { var box = el('div', { 'data-salebox': '' }); body.append(box); loadSales(); fillSales(box); }
+function fillSales(box) {
+  box.textContent = '';
+  if (!SALES) {
+    if (SALES_BAD) box.append(el('p', { class: 'warn', role: 'alert', text: '銷控表讀不出來：' + SALES_BAD }), el('button', { type: 'button', class: 'go', text: '再讀一次', on: { click: function () { loadSales(); fillSales(box); } } }));
+    else box.append(el('p', { role: 'status', text: '銷控表讀取中…' }));
+    return;
+  }
+  box.dataset.ready = '1';
+  var home = buildHome(SALES.project), units = SALES.units, free = units.filter(function (u) { return u.state === '可售'; });
+  function once(list) { return list.filter(function (v, i) { return list.indexOf(v) === i; }).sort(); }
+  var floors = once(units.map(function (u) { return u.floor; })).reverse(), sides = once(units.map(function (u) { return u.id.slice(-1); }));
+  function total(list) { return list.reduce(function (n, u) { return n + u.area; }, 0); }
+  box.append(el('div', { class: 'salesum' }, [['總戶數', units.length], ['已售', units.length - free.length], ['可售', free.length], ['可售坪數', fmt(total(free), 2)]].map(function (x) { return el('div', {}, el('span', { text: x[0] }), el('b', { text: String(x[1]) })); })));
+  var map = el('div', { class: 'salemap', style: 'grid-template-columns:44px repeat(' + sides.length + ',minmax(0,1fr))' }), panel = el('div', { class: 'salepanel job' });
+  map.append(el('span', {}), el('div', { class: 'salerow' }, sides.map(function (s) { var u = units.filter(function (x) { return x.id.slice(-1) === s; })[0]; return el('b', { class: 'salehead', text: s + ' 戶' + (u.plan ? '　' + u.plan.split(' ').slice(0, 2).join(' ') : '') }); })));
+  floors.forEach(function (f) {
+    map.append(el('b', { class: 'salefloor', text: f }), el('div', { class: 'salerow', 'data-floor': f }, sides.map(function (s) {
+      var u = units.filter(function (x) { return x.floor === f && x.id.slice(-1) === s; })[0];
+      if (!u) return el('span', { class: 'salenone', text: '—' });
+      return el('button', { type: 'button', class: u.state === '可售' ? 'sale free' : 'sale', 'data-unit': u.id, 'aria-expanded': 'false', on: { click: function () { if (busy) return; pick(home.sale === u.id ? '' : u.id, true); } } }, el('b', { text: u.id }), el('span', { text: u.state }), el('span', { class: 'saleat', text: fmt(u.area, 2) + ' 坪' }));
+    })));
+  });
+  box.append(map, el('p', { class: 'small', text: '綠色可售、灰色已售，點一戶就能改。' }));
+  if (home.sale) pick(home.sale, false);
+  function pick(id, move) {
+    home.sale = id; panel.remove(); panel.textContent = '';
+    map.querySelectorAll('[data-unit]').forEach(function (b) { b.setAttribute('aria-expanded', String(b.dataset.unit === id)); });
+    var u = units.filter(function (x) { return x.id === id; })[0]; if (!u) { home.sale = ''; return; }
+    // 開在那一層的下面，手機不用往下找
+    map.querySelector('[data-floor="' + u.floor + '"]').after(panel);
+    var warn = el('div', {}), price = el('input', { type: 'text', inputmode: 'decimal', maxlength: 9, placeholder: '可以之後再填', value: u.price ? fmt(u.price, u.price % 1 ? 2 : 0) : '' }), more = el('label', {}, '成交價（萬）', price), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+    var state = dropDown('狀態', SALES.states.map(function (s) { return [s, s]; }), u.state, function (v) { more.hidden = v !== '已售'; warn.textContent = ''; });
+    more.hidden = u.state !== '已售';
+    price.addEventListener('input', function () { warn.textContent = ''; });
+    save.addEventListener('click', function () {
+      var typed = price.value.replace(/[,\s]/g, ''), sold = state.value === '已售';
+      if (sold && typed && (!/^\d{1,5}(\.\d{1,2})?$/.test(typed) || !Number(typed))) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: '成交價請填幾萬，例如 1200。' })); price.focus(); return; }
+      if (state.value === u.state && (sold && typed ? Number(typed) : 0) === u.price) { pick('', false); return; }
+      var input = { stamp: u.stamp, state: state.value, price: sold ? typed : '' };
+      sendSale(save, warn, function () { return server('setSale', u.id, input); }, (state.value === u.state ? '改好了：' : '改成' + state.value + '：') + u.id);
+    });
+    var parts = [['室內', u.inner], ['陽台', u.porch], ['公設', u.shared], ['露臺', u.deck]].filter(function (x) { return x[1]; }).map(function (x) { return x[0] + ' ' + fmt(x[1], 2); }).join('、');
+    panel.append(el('h2', { text: u.id + '　' + u.plan }), el('p', { class: 'small', text: '權狀 ' + fmt(u.area, 2) + ' 坪（' + parts + '）' + (u.park ? '，車位 ' + u.park : '') }), el('div', { class: 'todoform' }, el('label', {}, '狀態', state), more, warn, el('div', { class: 'actions', style: 'margin-top:14px' }, save, link('先不要', function () { pick('', false); map.querySelector('[data-unit="' + u.id + '"]').focus(); }))));
+    if (move) panel.scrollIntoView({ block: 'nearest' });
+  }
 }
 /* ---------- 自動登出的時間 ---------- */
 /* 計時在 finance.js 的 leaveWhenIdle，兩個平台共用。這裡把時間換成設定的；0 是不自動登出。 */
