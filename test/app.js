@@ -1843,8 +1843,9 @@ var CHECK_ORDER = { '有缺失': 0, '待查': 1, '未到': 2, '已確認': 3, '�
 function readCols(cols) { return function (row) { var o = { stamp: row.join('|') }; cols.forEach(function (c, i) { o[c] = String(row[i]); }); return o; }; }
 var readCheck = readCols(CHECK_COLS), readFault = readCols(FAULT_COLS), readPay = readCols(PAY_COLS);
 function readBuilding(b) {
-  return { checks: b.checks.rows.map(readCheck), faults: b.faults.rows.map(readFault), pays: b.pays.rows.map(readPay), docs: b.docs || {}, soon: b.soon || {}, work: b.work || {}, error: b.checks.error || b.faults.error || b.pays.error || '' };
+  return { checks: b.checks.rows.map(readCheck), faults: b.faults.rows.map(readFault), pays: b.pays.rows.map(readPay), each: readEach({}, b.each || []), eachOf: b.eachOf || {}, docs: b.docs || {}, soon: b.soon || {}, work: b.work || {}, error: b.checks.error || b.faults.error || b.pays.error || '' };
 }
+function readEach(to, rows) { rows.forEach(function (r) { to[String(r[0])] = { state: String(r[4]), day: String(r[5]), who: String(r[6]) }; }); return to; }
 /* 後端回傳有變的列，直接改在原本那筆上，已經打開的那一項才會拿到新的內容。 */
 function putBuild(out) {
   [['checks', readCheck], ['faults', readFault], ['pays', readPay]].forEach(function (k) {
@@ -2349,12 +2350,14 @@ function checkBody(c) {
     c.state === '已確認' ? link('改回待查', function () { sendBuild(null, warn, function () { return server('saveCheck', c.id, c.stamp, { act: 'reopen' }); }, ['改回待查', c.name]); }) : '',
     done.length ? fold('已改善的缺失', done.length + ' 處', function () { return paged(done, 'ok' + c.id, function (f) { return faultLine(f, f.place || plain(f), f.place ? plain(f) : ''); }, 'blines'); }, { free: true }) : ''];
 }
-function faultForm(c, warn, close) {
+/* unit：從那一戶按的，戶別自動帶，只要寫戶內的哪裡。 */
+function faultForm(c, warn, close, unit) {
   // 存之前拍的先放著，存好就跟著歸到這處缺失
   var shots = [], count = el('span', { class: 'small', role: 'status' }), to = { label: '這處缺失', take: function (files) { shots = shots.concat(files); count.textContent = '拍了 ' + shots.length + ' 張，存好就會上傳'; } };
-  var place = el('input', { type: 'text', maxlength: 60, placeholder: '例如：3A 陽台' }), problem = el('textarea', { rows: 2, maxlength: 300, placeholder: '例如：磁磚邊緣破損' }), pick = nextDate(later(7)), save = el('button', { type: 'button', class: 'go', text: '登記缺失' });
-  save.addEventListener('click', function () { sendBuild(save, warn, function () { return server('saveCheck', c.id, c.stamp, { act: 'fault', place: place.value, problem: problem.value, date: pick.value() }).then(function (out) { takeShots({ kind: 'fault', item: String(out.faults[0][0]), label: place.value || problem.value }, shots); return out; }); }, ['登記缺失', c.name]); });
-  return el('div', { class: 'todoform' }, el('label', {}, '戶別或位置', el('br'), place), el('label', { style: 'margin-top:12px' }, '哪裡有問題', problem), el('div', { class: 'actions', style: 'margin-top:12px' }, shotButton(to, true), shotButton(to, false), count), el('div', { class: 'lab', text: '什麼時候要改好' }), pick.node, el('div', { class: 'actions' }, save, link('取消', close)));
+  var place = el('input', { type: 'text', maxlength: unit ? 50 : 60, placeholder: unit ? '可以不填，例如：主臥靠窗' : '例如：3A 陽台' }), problem = el('textarea', { rows: 2, maxlength: 300, placeholder: '例如：磁磚邊緣破損' }), pick = nextDate(later(7)), save = el('button', { type: 'button', class: 'go', text: '登記缺失' });
+  function at() { return unit ? (unit + ' ' + place.value.trim()).trim() : place.value; }
+  save.addEventListener('click', function () { sendBuild(save, warn, function () { return server('saveCheck', c.id, c.stamp, { act: 'fault', place: at(), problem: problem.value, date: pick.value() }).then(function (out) { takeShots({ kind: 'fault', item: String(out.faults[0][0]), label: at() || problem.value }, shots); return out; }); }, ['登記缺失', c.name]); });
+  return el('div', { class: 'todoform' }, el('label', {}, unit ? unit + ' 的哪裡' : '戶別或位置', el('br'), place), el('label', { style: 'margin-top:12px' }, '哪裡有問題', problem), el('div', { class: 'actions', style: 'margin-top:12px' }, shotButton(to, true), shotButton(to, false), count), el('div', { class: 'lab', text: '什麼時候要改好' }), pick.node, el('div', { class: 'actions' }, save, link('取消', close)));
 }
 /* 部分取消的一筆，可以恢復。 */
 function cutPart(c, k, warn) {
@@ -2499,15 +2502,109 @@ function floorMap(checks, faults, sides, units) {
   checks.forEach(function (c) { if (!isGone(c) && !openBad(c).length) spotsOf({ c: c }, sides).forEach(function (k) { at(k)[tabOf(c)].push({ id: c.id, c: c }); }); });
   return map;
 }
-function showFloors(body, pid, checks, faults, g, home) {
-  var units = unitsOf(pid), map = floorMap(checks, faults, g.sides, units), nums = Object.keys(map).filter(function (k) { return /^\d/.test(k); }).map(function (k) { return k.charAt(0); }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort();
-  function inside(n) { return Object.keys(map).filter(function (k) { return k.charAt(0) === n; }).sort(function (a, b) { return (a.charAt(1) === '*') - (b.charAt(1) === '*') || (a < b ? -1 : 1); }); }
-  function count(keys) { var ids = {}; keys.forEach(function (k) { map[k].now.forEach(function (x) { ids[x.id] = 1; }); }); return Object.keys(ids).length; }
+/* ---------- 每一戶各自打勾 ----------
+   按了馬上換畫面，存檔在後面自己送。收訊不好就先留在這台手機，之後自動再送，網頁關掉也不會不見。 */
+var TICKS = null, TICK_BAD = '', ticking = false, tickWait = 0, TICK_KEY = 'landquery-ticks';
+function ticks() {
+  if (TICKS) return TICKS;
+  try { var kept = JSON.parse(localStorage.getItem(TICK_KEY) || 'null'); TICKS = kept && kept.who === shotOwner() ? kept.list : {}; } catch (e) { TICKS = {}; }
+  if (Object.keys(TICKS).length) sendTicks(0);
+  return TICKS;
+}
+function keepTicks() { try { localStorage.setItem(TICK_KEY, JSON.stringify({ who: shotOwner(), list: TICKS })); } catch (e) { /* 無痕視窗存不進去，就只留在這一頁 */ } }
+function sendTicks(delay) { clearTimeout(tickWait); tickWait = setTimeout(flushTicks, delay); }
+function flushTicks() {
+  var ids = Object.keys(ticks()).slice(0, 60); if (ticking || !ids.length || !DB) return;
+  var sent = ids.map(function (id) { return TICKS[id]; }); ticking = true; paintTicks();
+  inLine(function () { return server('setUnits', sent); }).then(function (out) {
+    TICK_BAD = ''; readEach(DB.building.each, out.each);
+    // 送出去以後又改過的，留著等下一次送
+    ids.forEach(function (id, i) { if (TICKS[id] === sent[i]) delete TICKS[id]; });
+    if (out.skip.length) toast('有 ' + out.skip.length + ' 項沒有存，重新整理再看一次。');
+    ticking = false; keepTicks(); paintTicks(); if (Object.keys(TICKS).length) sendTicks(300);
+  }, function (e) { ticking = false; TICK_BAD = reason(e); paintTicks(); });
+}
+window.addEventListener('online', function () { if (DB && TICKS && Object.keys(TICKS).length) sendTicks(500); });
+function tickNote() { var n = el('div', { class: 'shotnote', role: 'status', 'data-ticks': '' }); fillTicks(n); return n; }
+function fillTicks(n) {
+  var left = Object.keys(ticks()).length; n.textContent = '';
+  if (left && TICK_BAD) n.append(el('span', { class: 'late', text: left + ' 項還沒存到，先留在這台裝置：' + TICK_BAD }), link('再試一次', function () { TICK_BAD = ''; sendTicks(0); }));
+  else if (left) n.append(el('span', { text: '正在存 ' + left + ' 項…' }));
+  n.hidden = !left;
+}
+function paintTicks() { document.querySelectorAll('[data-ticks]').forEach(fillTicks); }
+function unitBad(c, unit) { return openBad(c).filter(function (f) { return flatOf(f).unit === unit; }); }
+/* 這一戶這一項看過了沒：bad 有缺失、all 整項確認了、yes 可以、none 沒有這項、空的＝還沒看。缺失改好以後要重新看過才算。 */
+function unitState(c, unit) {
+  if (unitBad(c, unit).length) return 'bad';
+  if (c.state === '已確認') return 'all';
+  var id = c.id + '-' + unit, t = ticks()[id] || DB.building.each[id];
+  if (!t || !t.state) return '';
+  if (t.state === '沒有') return 'none';
+  return faultsOf(c.id).some(function (f) { return f.again > t.day && flatOf(f).unit === unit; }) ? '' : 'yes';
+}
+function eachDef(pid) { var d = DB.building.eachOf[pid]; return d ? { units: d.units, groups: d.groups.map(function (g) { return [g[0], g[1].map(function (id) { return DB.building.checks.filter(function (c) { return c.id === id && !isGone(c); })[0]; }).filter(Boolean)]; }) } : null; }
+function unitDone(list, unit) { return list.filter(function (c) { return /all|yes|none/.test(unitState(c, unit)); }).length; }
+function unitsOk(c, units) { return c.state !== '已確認' && !openBad(c).length && units.every(function (u) { return /yes|none/.test(unitState(c, u)); }) && units.some(function (u) { return unitState(c, u) === 'yes'; }); }
+/* 一戶裡的一項：可以、有問題。點名稱看要做到什麼，也在那裡改。 */
+function unitRow(c, unit, units, changed) {
+  var now = unitState(c, unit), bad = unitBad(c, unit), id = c.id + '-' + unit, saved = ticks()[id] || DB.building.each[id] || {}, warn = el('div', {}), form = el('div', {}), more = el('div', { hidden: true }), side = el('div', { class: 'lineacts' }), row;
+  function set(state) { ticks()[id] = { check: c.id, unit: unit, state: state, day: iso(new Date()) }; TICK_BAD = ''; keepTicks(); sendTicks(900); paintTicks(); var next = unitRow(c, unit, units, changed); row.replaceWith(next); changed(); var b = next.querySelector('button'); if (b) b.focus({ preventScroll: true }); }
+  function wrong() { side.hidden = true; more.hidden = true; form.textContent = ''; form.append(faultForm(c, warn, function () { form.textContent = warn.textContent = ''; side.hidden = false; }, unit)); form.querySelector('input,textarea').focus(); }
+  function yes() { return el('button', { type: 'button', class: 'go', text: '可以', 'aria-label': c.name + '：可以', on: { click: function () { set('可以'); } } }); }
+  function no() { return el('button', { type: 'button', class: 'go line wrong', text: '有問題', 'aria-label': c.name + '：有問題', on: { click: wrong } }); }
+  var later = !now && c.state === '未到';
+  side.append.apply(side, now === 'bad' ? [el('span', { class: 'late', text: bad.length + ' 處缺失' })] : now === 'all' ? [el('span', { class: 'okay', text: '✓ 整項確認了' })] : now === 'yes' ? [el('span', { class: 'okay', text: '✓ ' + shortDate(saved.day) + (saved.who ? ' ' + saved.who : '') })] : now === 'none' ? [el('span', { class: 'small', text: '這戶沒有' })] : later ? [el('span', { class: 'small', text: '還沒施作' })] : [yes(), no()]);
+  var name = el('button', { type: 'button', class: 'stepname', 'aria-expanded': 'false', on: { click: function () {
+    if (!more.firstChild) more.append.apply(more, [fact('應做到', c.should), fact('目前', noteOf(c))].concat(bad.map(function (f) { return faultLine(f, flatOf(f).rest || plain(f), flatOf(f).rest ? plain(f) : ''); }), el('div', { class: 'actions' }, later ? [yes(), no()] : now === 'bad' || now === 'yes' || now === 'none' || now === 'all' ? el('button', { type: 'button', class: 'go line', text: now === 'bad' ? '再加一處缺失' : '有問題', on: { click: wrong } }) : '', now === 'yes' || now === 'none' ? link('改回還沒看', function () { set(''); }) : !now ? link('這一戶沒有這項', function () { set('沒有'); }) : '', link('看整項', function () { openCheck(c); }))).filter(Boolean));
+    more.hidden = !more.hidden; name.setAttribute('aria-expanded', String(!more.hidden));
+  } } }, el('b', { text: c.name }));
+  row = el('div', { class: 'unitrow' + (later ? ' later' : '') }, name, side, el('div', { class: 'blinemore' }, more, form, warn, unitsOk(c, units) ? allOk(c, units.length) : ''));
+  return row;
+}
+function allOk(c, n) {
+  var warn = el('div', {}), yes = el('button', { type: 'button', class: 'go', text: '確認做到', on: { click: function () { confirmCheck(c, yes, warn); } } });
+  return el('div', { class: 'allok', role: 'status' }, el('b', { text: n + ' 戶都看過了，「' + c.name + '」整項要確認做到嗎？' }), warn, el('div', { class: 'actions' }, yes));
+}
+/* 各戶總覽；點一戶進去看。spot 是空的就是總覽。 */
+function showFloors(body, pid, checks, faults, g, spot, open) {
+  var def = eachDef(pid), units = def ? def.units : unitsOf(pid), map = floorMap(checks, faults, g.sides, units), mine = def ? [].concat.apply([], def.groups.map(function (x) { return x[1]; })) : [], ids = mine.map(function (c) { return c.id; });
+  // 已經在 4 組裡的，下面不重複列
+  if (def) Object.keys(map).forEach(function (k) { var one = units.indexOf(k) >= 0; ['now', 'next', 'done'].forEach(function (t) { map[k][t] = map[k][t].filter(function (x) { return x.c ? ids.indexOf(x.c.id) < 0 : !(one && t === 'now' && ids.indexOf(x.f.check) >= 0); }); }); });
   function name(k) { return FLOOR_NAMES[k] || (k.charAt(1) === '*' ? k.charAt(0) + 'F 其他' : k); }
-  var walk = [].concat.apply([], nums.map(inside)).concat(['RF', 'PUB', 'ALL', 'NONE']), spot = walk.indexOf(home.spot) >= 0 ? home.spot : walk[0], floor = /^\d/.test(spot) ? spot.charAt(0) : spot, here = map[spot];
-  function to(k, focus) { if (busy) return; home.spot = k; CHECK_ASK = null; var m = seen(); m.shown = {}; m.card = ''; m.open = null; draw(); var b = main.querySelector(focus + ' [aria-pressed=true]'); if (b) b.focus(); }
-  body.append(pickBar('spots floors', '哪一層', nums.map(function (n) { return [n, n + 'F', count(inside(n))]; }).concat(['RF', 'PUB', 'ALL', 'NONE'].map(function (k) { return [k, FLOOR_NAMES[k], count([k])]; })), floor, function (k) { to(/^\d/.test(k) ? inside(k)[0] : k, '.floors'); }));
-  if (/^\d/.test(spot)) body.append(pickBar('spots units', '哪一戶', inside(floor).map(function (k) { return [k, name(k), count([k])]; }), spot, function (k) { to(k, '.units'); }));
+  function bads(u) { return badFaults(faults).filter(function (f) { return flatOf(f).unit === u && !(checkOf(f) && isGone(checkOf(f))); }).length; }
+  var flats = Object.keys(map).filter(function (k) { return /^\d[A-Z]$/.test(k); }).sort(), rest = Object.keys(map).filter(function (k) { return /^\d\*$/.test(k); }).sort().concat(['RF', 'PUB', 'ALL', 'NONE']), walk = flats.concat(rest);
+  body.append(tickNote());
+  if (walk.indexOf(spot) < 0) {
+    var letters = flats.map(function (u) { return u.charAt(1); }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(), nums = flats.map(function (u) { return u.charAt(0); }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+    body.append(el('div', { class: 'inside' }, el('h2', { text: '照樓層查' }), el('span', { class: 'small', text: def ? '每戶 ' + mine.length + ' 項' : '' })));
+    body.append(el('div', { class: 'flats', style: '--n:' + letters.length }, [].concat.apply([], nums.map(function (n) {
+      return [el('b', { text: n + 'F' })].concat(letters.map(function (l) {
+        var u = n + l; if (flats.indexOf(u) < 0) return el('span', {});
+        var done = unitDone(mine, u), bad = bads(u), all = def && done === mine.length;
+        return el('button', { type: 'button', class: 'flat', on: { click: function () { open('f:' + u); } } }, el('b', { text: u }), def ? el('span', { class: all ? 'okay' : null, text: all ? '看完了' : done + '／' + mine.length }) : el('span', { text: map[u].now.length + ' 項' }), bad ? el('span', { class: 'late', text: '缺 ' + bad }) : '', def ? el('i', {}, el('i', { style: 'width:' + Math.round(done / mine.length * 100) + '%' })) : '');
+      }));
+    }))));
+    body.append(el('h3', { text: '不在戶別裡的' }), el('div', { class: 'spots' }, rest.map(function (k) { return el('button', { type: 'button', on: { click: function () { open('f:' + k); } } }, el('span', { text: name(k) }), ' ', el('span', { class: 'count', text: String(map[k].now.length) })); })));
+    return;
+  }
+  var here = map[spot], one = def && units.indexOf(spot) >= 0, count = el('span', { class: 'small' }), hints = [];
+  function redo() {
+    var bad = bads(spot); count.textContent = '';
+    if (one) count.append('看過 ' + unitDone(mine, spot) + '／' + mine.length, bad ? '　' : '', bad ? el('b', { class: 'late', text: bad + ' 處缺失' }) : '');
+    else count.append(here.now.length ? '該處理 ' + here.now.length + ' 項' : '沒有要處理的');
+    hints.forEach(function (h) { h(); });
+  }
+  body.append(el('div', { class: 'actions back' }, link('‹ 各戶', function () { open('floor'); })), el('div', { class: 'inside' }, el('h2', { text: name(spot) }), count));
+  if (one) {
+    // 先開還沒看完的那一組
+    var first = def.groups.filter(function (x) { return unitDone(x[1], spot) < x[1].length; })[0];
+    body.append(el('div', { class: 'stagelist' }, def.groups.filter(function (x) { return x[1].length; }).map(function (x) {
+      var done = el('span', {}), late = el('span', { class: 'late' });
+      hints.push(function () { var n = x[1].filter(function (c) { return unitState(c, spot) === 'bad'; }).length; done.textContent = '看過 ' + unitDone(x[1], spot) + '／' + x[1].length; late.textContent = n ? n + ' 項有缺失' : ''; });
+      return fold(x[0], [late, done], function () { return el('div', { class: 'unitrows' }, x[1].map(function (c) { return unitRow(c, spot, units, redo); })); }, { open: x === first });
+    })));
+  }
   function row(done) {
     return function (x) {
       if (x.f) { var r = flatOf(x.f).rest || (/^\d[A-Z]$/.test(spot) ? '' : x.f.place); return card(x.id, el('b', { text: r || plain(x.f) }), oneLine([r ? plain(x.f) : (checkOf(x.f) || {}).name]), function () { return faultMore(x.f); }, { done: done, tag: planText(x.f) }); }
@@ -2515,12 +2612,11 @@ function showFloors(body, pid, checks, faults, g, home) {
       return others.length ? card(x.id, el('b', { text: x.c.name }), oneLine([noteOf(x.c)]), function () { return sharedBody(x.c, others.map(name)); }, { done: done, tag: checkTag(x.c) }) : buildCard(x, { done: done });
     };
   }
-  body.append(el('div', { class: 'inside' }, el('h2', { text: name(spot) }), el('span', { class: 'small', text: here.now.length ? '該處理 ' + here.now.length + ' 項' : '沒有要處理的' })));
-  if (here.now.length) body.append(workList(here.now, row(false), g.order));
+  if (here.now.length) body.append(one ? el('h3', { text: '這一戶還有' }) : '', workList(here.now, row(false), g.order));
   body.append(el('div', { class: 'stagelist rest' }, [['next', '之後'], ['done', '已完成']].map(function (t) { return here[t[0]].length ? fold(t[1], here[t[0]].length + ' 項', function () { return slim(here[t[0]], row(t[0] === 'done')); }) : ''; })));
-  if (/^\d/.test(spot) && count(['ALL'])) body.append(el('p', { class: 'small' }, '還有 ' + count(['ALL']) + ' 項是整棟記一筆的，沒有分戶。', link('看整棟', function () { to('ALL', '.floors'); })));
   var next = walk[walk.indexOf(spot) + 1];
-  if (next) body.append(el('div', { class: 'actions' }, el('button', { type: 'button', class: 'go line', text: '下一個：' + name(next), on: { click: function () { to(next, /^\d/.test(next) ? '.units' : '.floors'); window.scrollTo(0, 0); } } })));
+  if (next) body.append(el('div', { class: 'actions' }, el('button', { type: 'button', class: 'go line', text: (flats.indexOf(next) >= 0 ? '下一戶：' : '下一個：') + name(next), on: { click: function () { open('f:' + next); window.scrollTo(0, 0); } } })));
+  redo();
 }
 /* 好幾戶一起的項目：在一戶裡只能看和拍照，確認要到整項。 */
 function sharedBody(c, others) {
@@ -2544,7 +2640,7 @@ function showBuilding() {
   var p = DB.project[Number(pid)], name = p ? p.title.replace(/^\d+ /, '') : '建案', body = el('div', { class: 'todobody' }), top = el('div', {});
   if (B.error || !pid) { main.append(el('h1', { text: '建案' }), el('p', { class: 'warn', text: B.error ? '建案讀不出來：' + B.error : '還沒有建案資料。' })); return; }
   var checks = B.checks.filter(function (c) { return c.pid === pid; }), faults = B.faults.filter(function (f) { return f.pid === pid; }), allPays = B.pays.filter(function (x) { return x.pid === pid; }), pays = allPays.filter(function (x) { return payState(x) !== '已付'; }), docs = B.docs[pid] || [], notes = DB.notes.filter(function (n) { return n.on === '建案' && n.pids.indexOf(pid) >= 0; });
-  var g = sortBuild(checks, faults), six = firstSix(checks, faults, pays), plans = planLists(checks), home = buildHome(pid), where = view.tab || 'six', names = { six: '先處理', floor: '照樓層查', all: '全部', chart: '進度圖', extra: '追加', plan: '排程', pub: FLAT_PUB, none: FLAT_NONE, pay: '請款', leads: '客人名單', sales: '銷售', doc: '合約文件', loose: '未分類照片', note: 'Notion 說明' };
+  var g = sortBuild(checks, faults), six = firstSix(checks, faults, pays), plans = planLists(checks), home = buildHome(pid), spot = /^f:/.test(view.tab || '') ? view.tab.slice(2) : '', where = spot ? 'floor' : view.tab || 'six', names = { six: '先處理', floor: '照樓層查', all: '全部', chart: '進度圖', extra: '追加', plan: '排程', pub: FLAT_PUB, none: FLAT_NONE, pay: '請款', leads: '客人名單', sales: '銷售', doc: '合約文件', loose: '未分類照片', note: 'Notion 說明' };
   var title = /^s:/.test(where) ? where.slice(2) : /^u:/.test(where) ? where.slice(2) + ' 戶' : names[where];
   var add = el('button', { type: 'button', class: 'go', text: '新增／追加', 'aria-expanded': 'false' }), lead = typeof showLeads === 'function' && hasLeads(pid);   // 客人名單在 leads.js，沒有那個檔就不出現
   if (where === 'leads' && !lead) { where = 'six'; title = names.six; }
@@ -2555,7 +2651,7 @@ function showBuilding() {
   var part = partOf(where), sub = part[0] === 'work' && part[2].indexOf(where) < 0;   // sub＝在「全部」裡選了某一戶或某個階段
   function open(key) { if (busy) return; CHECK_ASK = null; go({ name: 'building', id: pid, tab: key === 'six' ? undefined : key }); }
   var parts = dropDown('看哪一部分', BUILD_PARTS.filter(function (x) { return x[0] === 'leads' ? lead : x[0] === 'sales' ? sale : true; }).map(function (x) { return [x[0], x[1]]; }), part[0], function (k) { if (busy) { parts.value = part[0]; return; } open(BUILD_PARTS.filter(function (x) { return x[0] === k; })[0][2][0]); main.querySelector('.partpick').focus(); }, 'partpick');
-  add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on && where === 'leads') { if (!LEADS) { add.setAttribute('aria-expanded', 'false'); toast('名單還在讀，等一下再按。'); return; } top.append(visitForm(function () { add.click(); })); top.querySelector('input').focus(); } else if (on) { top.append(checkForm({ pid: pid, stage: /^s:/.test(where) ? title : '', side: /^u:/.test(where) ? where.slice(2) : '', unit: where === 'floor' && /^\d[A-Z]$/.test(home.spot || '') ? home.spot : '', pub: where === 'pub' || (where === 'floor' && home.spot === 'PUB'), close: function () { add.click(); } })); top.querySelector('input').focus(); } });
+  add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on && where === 'leads') { if (!LEADS) { add.setAttribute('aria-expanded', 'false'); toast('名單還在讀，等一下再按。'); return; } top.append(visitForm(function () { add.click(); })); top.querySelector('input').focus(); } else if (on) { top.append(checkForm({ pid: pid, stage: /^s:/.test(where) ? title : '', side: /^u:/.test(where) ? where.slice(2) : '', unit: /^\d[A-Z]$/.test(spot) ? spot : '', pub: where === 'pub' || spot === 'PUB', close: function () { add.click(); } })); top.querySelector('input').focus(); } });
   main.append(el('div', { class: 'headline' }, el('div', { class: 'parthead' }, el('h1', { text: name }), parts), part[0] === 'work' || part[0] === 'leads' ? el('div', { class: 'actions' }, add) : ''), pastBar(),
     ids.length > 1 ? pickBar('tabs', '換建案', ids.map(function (i) { return [i, DB.project[Number(i)] ? DB.project[Number(i)].title.replace(/^\d+ /, '') : i]; }), pid, function (i) { go({ name: 'building', id: i }); }) : '', shotNote('all', true), top, el('div', { class: part[2].length > 1 || where === 'leads' ? 'todos2' : 'todos2 one' }, part[2].length > 1 ? sideList() : where === 'leads' ? el('div', { 'data-leadside': '' }) : '', body));
   function left(x) { return sizeOf(x.now) + sizeOf(x.next); }
@@ -2578,7 +2674,7 @@ function showBuilding() {
     body.append(goneFold(checks.filter(isGone), home));
     return;
   }
-  if (where === 'floor') { showFloors(body, pid, checks, faults, g, home); return; }
+  if (where === 'floor') { showFloors(body, pid, checks, faults, g, spot, open); return; }
   if (where === 'chart' && typeof showChart === 'function') { showChart(body, pid, checks, g.order, plans, home); return; }
   if (where === 'plan') {
     // 還沒選過就開有東西的那一格
