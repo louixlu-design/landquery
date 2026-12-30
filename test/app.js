@@ -4492,10 +4492,10 @@ function sendsBox(p) {
   return el('div', {}, box, msg);
 }
 /* ---------- 建案的客人名單：樂居留單、聯絡結果、來看的人。資料打開建案才讀，見 leads.gs ---------- */
-var LEADS = null, LEADS_ASK = null, LEADS_AT = 0, LEADS_BAD = '', LEAD_CHASE = ['還沒聯絡', '待追蹤', '已預約'], LEAD_MAIN = ['待追蹤', '已預約', '有來看', '不接不回', '只要資料', '不考慮'];
+var LEADS = null, LEADS_ASK = null, LEADS_AT = 0, LEADS_BAD = '', KIND_HINT = { '考慮中': '看過，還沒決定', '只要資料': '傳過資料，沒約' };
 function hasLeads(pid) { return !LEADS || LEADS.project === pid; }
 function chaseCount() { return LEADS ? LEADS.people.filter(isChase).length : 0; }
-function isChase(p) { return LEAD_CHASE.indexOf(p.result) >= 0; }
+function isChase(p) { return p.kind === '要追'; }
 /* 一進建案就先在背景讀，左欄的數字讀到再補。10 分鐘前讀的，點進名單時重新讀。 */
 function loadLeads() {
   if (LEADS_ASK || (LEADS && Date.now() - LEADS_AT < 6e5)) return;
@@ -4508,6 +4508,13 @@ function loadLeads() {
 }
 function putLeads(out) { LEADS = out; LEADS_AT = Date.now(); }
 function phoneText(p) { return /^09\d{8}$/.test(p) ? p.slice(0, 4) + '-' + p.slice(4, 7) + '-' + p.slice(7) : p; }
+/* 下拉選單。options：[值, 顯示的字]。 */
+function dropDown(label, options, now, changed) {
+  var s = el('select', { class: 'leadpick', 'aria-label': label }, options.map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+  s.value = now || ''; if (changed) s.addEventListener('change', function () { changed(s.value); });
+  return s;
+}
+function same(list, first) { return (first ? [['', first]] : []).concat(list.map(function (x) { return [x, KIND_HINT[x] ? x + '（' + KIND_HINT[x] + '）' : x]; })); }
 /* 存一筆：換掉整份名單再重畫，下面那條可以復原。 */
 async function sendLead(button, warn, job, said, card) {
   if (busy) return;
@@ -4538,11 +4545,20 @@ function fillLeads(box) {
     list.textContent = ''; clear.hidden = !find.value;
     var word = find.value.trim();
     if (word) { found(word); return; }
-    var chase = LEADS.people.filter(isChase), sold = LEADS.people.filter(function (p) { return p.result === '已成交'; }), done = LEADS.visits.filter(function (v) { return v.result === '成交' && !sold.some(function (p) { return p.name === v.name; }); }), tab = home.leadTab || 'chase';
-    list.append(pickBar('tabs leadtabs', '看哪一種', [['chase', '要追', chase.length], ['visit', '來客紀錄', LEADS.visits.length], ['sold', '已成交', sold.length + done.length], ['all', '全部', LEADS.people.length]], tab, function (k) { if (busy) return; home.leadTab = k; seen().shown = {}; seen().card = ''; show(); }));
-    var items = newest(tab === 'chase' ? chase : tab === 'visit' ? LEADS.visits : tab === 'sold' ? sold.concat(done) : LEADS.people);
-    if (tab === 'sold') list.append(el('p', { class: 'small', text: '只有名單和來客紀錄裡標成交的，賣了幾戶看銷控表。' }));
-    list.append(items.length ? cards('lead' + tab, items, function (x) { return leadCard(x, tab === 'chase' && x === items[0]); }) : el('p', { text: tab === 'chase' ? '沒有要追的。' : '還沒有。' }));
+    var tab = home.leadTab || '要追', by = {}; LEADS.kinds.forEach(function (k) { by[k] = LEADS.people.filter(function (p) { return p.kind === k; }); });
+    // 來客紀錄裡成交、但沒有留單的，也列在已成交
+    by['已成交'] = by['已成交'].concat(LEADS.visits.filter(function (v) { return v.result === '成交' && !by['已成交'].some(function (p) { return p.name === v.name; }); }));
+    by['全部'] = LEADS.people; by['來客紀錄'] = LEADS.visits;
+    function pick(key) { return function (v) { home[key] = v; if (key === 'leadTab') home.leadWhy = ''; seen().shown = {}; seen().card = ''; show(); list.querySelector(key === 'leadTab' ? 'select' : 'select + select').focus(); }; }
+    var items = by[tab], bar = el('div', { class: 'leadbar' }, dropDown('看哪一類', LEADS.kinds.concat('全部', '來客紀錄').map(function (k) { return [k, k + '　' + by[k].length + (k === '來客紀錄' ? ' 筆' : ' 位')]; }), tab, pick('leadTab')));
+    if (tab === '不考慮') {
+      var why = home.leadWhy || '', count = function (w) { return items.filter(function (p) { return p.why === w; }).length; }, none = count('');
+      bar.append(dropDown('為什麼不考慮', [['', '全部原因']].concat(LEADS.whys.map(function (w) { return [w, w + '　' + count(w) + ' 位']; }), none ? [['?', '沒寫原因　' + none + ' 位']] : []), why, pick('leadWhy')));
+      if (why) items = items.filter(function (p) { return p.why === (why === '?' ? '' : why); });
+    }
+    items = newest(items); list.append(bar);
+    if (tab === '已成交') list.append(el('p', { class: 'small', text: '只有名單和來客紀錄裡標成交的，賣了幾戶看銷控表。' }));
+    list.append(items.length ? cards('lead' + tab, items, function (x) { return leadCard(x, tab === '要追' && x === items[0]); }) : el('p', { text: tab === '要追' ? '沒有要追的。' : '還沒有。' }));
   }
   /* 打數字就比電話，其他比姓名；來客紀錄沒有電話欄，比姓名和內容。 */
   function found(word) {
@@ -4568,7 +4584,7 @@ function visitCard(v, first) {
 }
 function personCard(p, first) {
   var last = p.story[p.story.length - 1], chase = isChase(p);
-  return card(p.id, el('b', { text: p.name }), oneLine([dayText(p.day) + ' 留單', last && p.result !== '還沒聯絡' ? last.text : '']), function () {
+  return card(p.id, el('b', { text: p.name }), oneLine([dayText(p.day) + ' 留單', last && !p.fresh ? last.text : '']), function () {
     var warn = el('div', {}), form = el('div', {}), log = el('div', {}), tel = 'tel:' + p.id;
     var lines = p.days.slice().map(function (d, i) { return { day: d, text: i ? '又在樂居留單' : '樂居留單', at: 0 }; }).concat(p.story.map(function (s) { return { day: s.day, text: s.text, at: 1 }; }));
     lines = lines.map(function (l, i) { return [l, i]; }).sort(function (a, b) { return a[0].day < b[0].day ? -1 : a[0].day > b[0].day ? 1 : a[0].at - b[0].at || a[1] - b[1]; }).map(function (l) { return leadLine(dayText(l[0].day), l[0].text); });
@@ -4577,30 +4593,31 @@ function personCard(p, first) {
     log.append.apply(log, lines);
     var acts = el('div', { class: 'actions acts' }, el('button', { type: 'button', class: 'go' + (chase ? '' : ' line'), text: '記錄聯絡', on: { click: function () { acts.hidden = true; form.append(leadForm(p, warn, function () { form.textContent = warn.textContent = ''; acts.hidden = false; })); form.querySelector('textarea').focus(); } } }), el('a', { class: 'go line leadtel', href: tel, text: '打電話' }));
     return [leadLine('電話', el('a', { href: tel, text: phoneText(p.id) })), p.where || p.time ? leadLine('居住地', [p.where, p.time ? '方便 ' + p.time : ''].filter(Boolean).join('，')) : '', p.other.length ? leadLine('也留過', p.other.join('、')) : '', log, p.note ? leadLine('備註', p.note) : '', acts, form, warn];
-  }, { first: first, tag: el('span', { class: p.result === '還沒聯絡' ? 'late' : null, text: p.result }) });
+  }, { first: first, tag: el('span', { class: p.fresh ? 'late' : null, text: p.fresh ? '還沒聯絡' : p.kind + (p.why ? '：' + p.why : '') }) });
 }
 /* 哪天的事：預設今天，要補記才改。 */
 function dayInput() { var i = el('input', { type: 'date', max: iso(new Date()) }); i.value = iso(new Date()); return i; }
 function leadForm(p, warn, close) {
-  var now = new Set(LEADS.results.indexOf(p.result) >= 0 ? [p.result] : ['待追蹤']), note = el('textarea', { rows: 2, maxlength: 500, placeholder: '例如：約這週六下午來看' }), day = dayInput(), save = el('button', { type: 'button', class: 'go', text: '存起來' }), wrap = el('div', {});
-  function pick(all) { var some = LEADS.results.filter(function (r) { return all || LEAD_MAIN.indexOf(r) >= 0; }); wrap.textContent = ''; wrap.append(chips('現在的狀態', some, now, false, null, true)); if (!all) wrap.lastChild.append(link('其他', function () { pick(true); })); }
-  pick(LEAD_MAIN.indexOf(Array.from(now)[0]) < 0);
+  var note = el('textarea', { rows: 2, maxlength: 500, placeholder: '例如：約這週六下午來看' }), day = dayInput(), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+  var why = dropDown('為什麼不考慮', same(LEADS.whys, '請選擇'), p.why), more = el('label', {}, '為什麼不考慮', why), kind = dropDown('分類', same(LEADS.kinds), p.kind, function (k) { more.hidden = k !== '不考慮'; });
+  more.hidden = p.kind !== '不考慮';
   save.addEventListener('click', function () {
-    if (!note.value.trim()) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: '請寫聯絡結果。' })); note.focus(); return; }
-    var input = { stamp: p.stamp, note: note.value, result: Array.from(now)[0], day: day.value };
-    sendLead(save, warn, function () { return server('recordLead', p.id, input); }, '記好了：' + p.name + '，' + input.result, p.id);
+    var bad = !note.value.trim() ? ['請寫聯絡結果。', note] : kind.value === '不考慮' && !why.value ? ['請選不考慮的原因。', why] : null;
+    if (bad) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: bad[0] })); bad[1].focus(); return; }
+    var input = { stamp: p.stamp, note: note.value, kind: kind.value, why: kind.value === '不考慮' ? why.value : '', day: day.value };
+    sendLead(save, warn, function () { return server('recordLead', p.id, input); }, '記好了：' + p.name + '，' + input.kind, p.id);
   });
-  return el('div', { class: 'todoform cutform' }, el('label', {}, '聯絡結果', note), el('div', { class: 'lab', text: '現在的狀態' }), wrap, el('label', { class: 'leadday' }, '哪天的事', day), el('div', { class: 'actions' }, save, link('先不要', close)));
+  return el('div', { class: 'todoform cutform' }, el('label', {}, '聯絡結果', note), el('label', {}, '分類', kind), more, el('label', { class: 'leadday' }, '哪天的事', day), el('div', { class: 'actions' }, save, link('先不要', close)));
 }
 function visitForm(close) {
-  var warn = el('div', {}), from = new Set(), end = new Set(), name = el('input', { type: 'text', maxlength: 50, placeholder: '例如：陳先生' }), text = el('textarea', { rows: 3, maxlength: 1000, placeholder: '例如：和太太來，看 3 房，回去跟家人討論。有留電話也寫在這裡' }), against = el('input', { type: 'text', maxlength: 100, placeholder: '可以不填，例如：戶外停車' }), day = dayInput(), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+  var warn = el('div', {}), from = dropDown('怎麼知道的', same(LEADS.from, '沒問到'), ''), end = dropDown('結果', same(LEADS.ends, '請選擇'), ''), name = el('input', { type: 'text', maxlength: 50, placeholder: '例如：陳先生' }), text = el('textarea', { rows: 3, maxlength: 1000, placeholder: '例如：和太太來，看 3 房，回去跟家人討論。有留電話也寫在這裡' }), against = el('input', { type: 'text', maxlength: 100, placeholder: '可以不填，例如：戶外停車' }), day = dayInput(), save = el('button', { type: 'button', class: 'go', text: '存起來' });
   save.addEventListener('click', function () {
-    var bad = !name.value.trim() ? ['請填姓名。', name] : !text.value.trim() ? ['請寫看了什麼、說了什麼。', text] : !end.size ? ['請選結果。'] : null;
-    if (bad) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: bad[0] })); if (bad[1]) bad[1].focus(); return; }
-    var input = { day: day.value, name: name.value, from: Array.from(from)[0] || '', text: text.value, against: against.value, result: Array.from(end)[0] };
-    sendLead(save, warn, function () { return server('addVisit', input).then(function (out) { var h = buildHome(LEADS.project); h.leadTab = 'visit'; h.leadFind = ''; return out; }); }, '存好了：' + input.name.trim());
+    var bad = !name.value.trim() ? ['請填姓名。', name] : !text.value.trim() ? ['請寫看了什麼、說了什麼。', text] : !end.value ? ['請選結果。', end] : null;
+    if (bad) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: bad[0] })); bad[1].focus(); return; }
+    var input = { day: day.value, name: name.value, from: from.value, text: text.value, against: against.value, result: end.value };
+    sendLead(save, warn, function () { return server('addVisit', input).then(function (out) { var h = buildHome(LEADS.project); h.leadTab = '來客紀錄'; h.leadFind = ''; return out; }); }, '存好了：' + input.name.trim());
   });
-  return el('div', { class: 'job addform' }, el('h2', { text: '新增來客' }), el('div', { class: 'todoform' }, el('label', {}, '姓名', name), el('label', {}, '看了什麼、說了什麼', text), el('div', { class: 'lab', text: '結果' }), chips('結果', LEADS.ends, end), el('div', { class: 'lab', text: '怎麼知道的' }), chips('怎麼知道的', LEADS.from, from), el('label', {}, '不喜歡的地方', against), el('label', { class: 'leadday' }, '哪天來的', day), warn, el('div', { class: 'actions' }, save, link('先不要', close))));
+  return el('div', { class: 'job addform' }, el('h2', { text: '新增來客' }), el('div', { class: 'todoform' }, el('label', {}, '姓名', name), el('label', {}, '看了什麼、說了什麼', text), el('label', {}, '結果', end), el('label', {}, '怎麼知道的', from), el('label', {}, '不喜歡的地方', against), el('label', { class: 'leadday' }, '哪天來的', day), warn, el('div', { class: 'actions' }, save, link('先不要', close))));
 }
 /* ---------- 自動登出的時間 ---------- */
 /* 計時在 finance.js 的 leaveWhenIdle，兩個平台共用。這裡把時間換成設定的；0 是不自動登出。 */
