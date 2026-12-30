@@ -2555,7 +2555,7 @@ function floorMap(checks, faults, sides, units) {
 }
 /* ---------- 每一戶各自打勾 ----------
    按了馬上換畫面，存檔在後面自己送。收訊不好就先留在這台手機，之後自動再送，網頁關掉也不會不見。 */
-var TICKS = null, TICK_BAD = '', ticking = false, tickWait = 0, TICK_KEY = 'landquery-ticks';
+var TICKS = null, TICK_BAD = '', ticking = false, tickWait = 0, TICK_KEY = 'landquery-each';
 function ticks() {
   if (TICKS) return TICKS;
   try { var kept = JSON.parse(localStorage.getItem(TICK_KEY) || 'null'); TICKS = kept && kept.who === shotOwner() ? kept.list : {}; } catch (e) { TICKS = {}; }
