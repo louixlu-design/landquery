@@ -2418,9 +2418,32 @@ function unpaidLine(x) {
   var yes = el('button', { type: 'button', class: 'go line', text: '扣好了', on: { click: function () { done(yes, false); } } });
   return el('div', { class: 'bline' }, el('div', { class: 'blinein' }, el('b', { text: c.name + (x.k.part ? '：' + x.k.what : '') }), el('p', { class: 'small', text: cutText(x.k) })), el('div', { class: 'lineacts' }, yes, x.k.money === '還不確定' ? link('不用扣', function () { done(null, true); }) : ''), el('div', { class: 'blinemore' }, warn));
 }
-function payRow(p, checks) {
+/* 占合約總價的幾 %，最多兩位小數；加總一律用金額算，不用表上的 % 加。 */
+function pct(n, all) { return all ? String(Math.round(n / all * 1e4) / 100) + '%' : ''; }
+function payRate(p, all) { var r = parseFloat(p.rate); return isFinite(r) ? String(Math.round(r * 100) / 100) + '%' : pct(Number(p.total), all); }
+/* 請款：全部期別。沒付的排前面，付過的收成一行，點開每期一行。 */
+function payPage(box, all, checks) {
+  function sum(list) { return list.reduce(function (n, p) { return n + (Number(p.total) || 0); }, 0); }
+  function no(p) { var m = /\d+/.exec(p.term); return m ? Number(m[0]) : 0; }
+  all = all.slice().sort(function (a, b) { return no(a) - no(b); });
+  var total = sum(all), wait = all.filter(function (p) { return p.state === '未到'; }), paid = all.filter(function (p) { return p.state !== '未到'; }), guess = paid.some(function (p) { return /推估/.test(p.state); }), nums = all.map(no), gap = [];
+  if (!all.length) { box.append(el('p', { text: '還沒有付款表。' })); return; }
+  for (var i = 1; i < nums[nums.length - 1]; i++) if (nums.indexOf(i) < 0) gap.push(i);
+  function cell(label, list, hint) { return el('div', {}, el('span', { text: label }), el('b', { text: pct(sum(list), total) }), el('span', { text: fmt(sum(list), 0) + ' 元' + (hint || '') })); }
+  box.append(el('div', { class: 'paysum' }, cell(guess ? '已付（推估）' : '已付', paid), cell('還沒付', wait), cell('合約總價', all)));
+  if (guess) box.append(el('p', { class: 'small', text: '已付是照出售簡介的已付總額推估的，沒有逐筆對過匯款，也沒有付款日期。' }));
+  box.append(el('h3', { text: '還沒付 ' + wait.length + ' 期' }), wait.length ? paged(wait, 'pay', function (x) { return payRow(x, checks, total); }) : el('p', { text: '沒有還沒付的期別。' }));
+  if (gap.length) {
+    var rates = all.reduce(function (n, p) { return n + (parseFloat(p.rate) || 0); }, 0), whole = Math.abs(rates - 100) < 0.01;
+    box.append(el('p', { class: whole ? 'small' : 'warn', text: whole ? '合約沒有第 ' + gap.join('、') + ' 期，其他期加起來就是 100%。' : '付款表少了第 ' + gap.join('、') + ' 期，要對合約。' }));
+  }
+  if (paid.length) box.append(el('div', { class: 'gone paid' }, fold((guess ? '已付（推估）' : '已付') + ' ' + paid.length + ' 期', '', function () {
+    return paid.map(function (p) { return el('div', { class: 'payline' }, el('span', { text: p.term + '　' + p.stage + (guess && !/推估/.test(p.state) ? '（已付）' : '') }), el('span', { text: fmt(p.total, 0) + ' 元' }), el('b', { text: payRate(p, total) })); });
+  }, { free: true })));
+}
+function payRow(p, checks, total) {
   var need = p.need.split('、').filter(Boolean).map(function (id) { return checks.filter(function (c) { return c.id === id && !isGone(c); })[0]; }).filter(Boolean), left = need.filter(function (c) { return c.state !== '已確認'; }).sort(function (a, b) { return CHECK_ORDER[a.state] - CHECK_ORDER[b.state]; });
-  return fold(p.term + '　' + p.stage, [el('span', { class: 'what', text: fmt(p.total, 0) + ' 元' }), el('span', { text: left.length ? '還有 ' + left.length + ' 項沒確認' : '都確認了' })], function () {
+  return fold(p.term + '　' + p.stage, [el('span', { class: 'what', text: fmt(p.total, 0) + ' 元　' + payRate(p, total) }), el('span', { text: left.length ? '還有 ' + left.length + ' 項沒確認' : need.length ? '都確認了' : '沒有列查核' })], function () {
     return [p.note ? el('p', { class: 'small', text: p.note }) : '', left.length ? cards('p' + p.id, left, function (c) { return buildCard({ id: c.id, c: c }, {}); }) : el('p', { text: need.length ? '這一期要看的 ' + need.length + ' 項都確認了。' : '這一期沒有列要確認的項目。' })];
   });
 }
@@ -2441,7 +2464,7 @@ function showBuilding() {
   var B = DB.building, ids = B.checks.map(function (c) { return c.pid; }).filter(function (v, i, a) { return a.indexOf(v) === i; }), pid = ids.indexOf(view.id) >= 0 ? view.id : ids[0];
   var p = DB.project[Number(pid)], name = p ? p.title.replace(/^\d+ /, '') : '建案', body = el('div', { class: 'todobody' }), top = el('div', {});
   if (B.error || !pid) { main.append(el('h1', { text: '建案' }), el('p', { class: 'warn', text: B.error ? '建案讀不出來：' + B.error : '還沒有建案資料。' })); return; }
-  var checks = B.checks.filter(function (c) { return c.pid === pid; }), faults = B.faults.filter(function (f) { return f.pid === pid; }), pays = B.pays.filter(function (x) { return x.pid === pid && x.state === '未到'; }), docs = B.docs[pid] || [], notes = DB.notes.filter(function (n) { return n.on === '建案' && n.pids.indexOf(pid) >= 0; });
+  var checks = B.checks.filter(function (c) { return c.pid === pid; }), faults = B.faults.filter(function (f) { return f.pid === pid; }), allPays = B.pays.filter(function (x) { return x.pid === pid; }), pays = allPays.filter(function (x) { return x.state === '未到'; }), docs = B.docs[pid] || [], notes = DB.notes.filter(function (n) { return n.on === '建案' && n.pids.indexOf(pid) >= 0; });
   var g = sortBuild(checks, faults), six = firstSix(checks, faults, pays), plans = planLists(checks), home = buildHome(pid), where = view.tab || 'six', names = { six: '先處理', all: '全部', chart: '進度圖', extra: '追加', plan: '排程', pub: FLAT_PUB, none: FLAT_NONE, pay: '請款', leads: '客人名單', sales: '銷售', doc: '合約文件', loose: '未分類照片', note: 'Notion 說明' };
   var title = /^s:/.test(where) ? where.slice(2) : /^u:/.test(where) ? where.slice(2) + ' 戶' : names[where];
   var add = el('button', { type: 'button', class: 'go', text: '新增／追加', 'aria-expanded': 'false' }), lead = typeof showLeads === 'function' && hasLeads(pid);   // 客人名單在 leads.js，沒有那個檔就不出現
@@ -2455,7 +2478,7 @@ function showBuilding() {
   var parts = dropDown('看哪一部分', BUILD_PARTS.filter(function (x) { return x[0] === 'leads' ? lead : x[0] === 'sales' ? sale : true; }).map(function (x) { return [x[0], x[1]]; }), part[0], function (k) { if (busy) { parts.value = part[0]; return; } open(BUILD_PARTS.filter(function (x) { return x[0] === k; })[0][2][0]); main.querySelector('.partpick').focus(); }, 'partpick');
   add.addEventListener('click', function () { var on = !top.firstChild; top.textContent = ''; add.setAttribute('aria-expanded', String(on)); if (on && where === 'leads') { if (!LEADS) { add.setAttribute('aria-expanded', 'false'); toast('名單還在讀，等一下再按。'); return; } top.append(visitForm(function () { add.click(); })); top.querySelector('input').focus(); } else if (on) { top.append(checkForm({ pid: pid, stage: /^s:/.test(where) ? title : '', side: /^u:/.test(where) ? where.slice(2) : '', pub: where === 'pub', close: function () { add.click(); } })); top.querySelector('input').focus(); } });
   main.append(el('div', { class: 'headline' }, el('div', { class: 'parthead' }, el('h1', { text: name }), parts), part[0] === 'work' || part[0] === 'leads' ? el('div', { class: 'actions' }, add) : ''), pastBar(),
-    ids.length > 1 ? pickBar('tabs', '換建案', ids.map(function (i) { return [i, DB.project[Number(i)] ? DB.project[Number(i)].title.replace(/^\d+ /, '') : i]; }), pid, function (i) { go({ name: 'building', id: i }); }) : '', shotNote('all', true), top, el('div', { class: part[2].length > 1 ? 'todos2' : 'todos2 one' }, part[2].length > 1 ? sideList() : '', body));
+    ids.length > 1 ? pickBar('tabs', '換建案', ids.map(function (i) { return [i, DB.project[Number(i)] ? DB.project[Number(i)].title.replace(/^\d+ /, '') : i]; }), pid, function (i) { go({ name: 'building', id: i }); }) : '', shotNote('all', true), top, el('div', { class: part[2].length > 1 || where === 'leads' ? 'todos2' : 'todos2 one' }, part[2].length > 1 ? sideList() : where === 'leads' ? el('div', { 'data-leadside': '' }) : '', body));
   function left(x) { return sizeOf(x.now) + sizeOf(x.next); }
   function sideList() {
     var counts = { six: six.length, all: left(g.all), extra: left(g.extra), plan: plans.soon.length + plans.then.length, doc: docs.length, note: notes.length };
@@ -2498,7 +2521,7 @@ function showBuilding() {
     return;
   }
   var owe = where === 'pay' ? unpaid(checks) : [], box = el('div', { class: 'job', style: 'margin:0' }, el('h2', { text: title })); body.append(box);
-  if (where === 'pay') box.append(owe.length ? el('div', { class: 'gone' }, fold('取消、還沒扣錢 ' + owe.length + ' 項', '', function () { return paged(owe, 'owe', unpaidLine, 'blines'); }, { free: true, open: !!home.owe })) : '', el('p', { class: 'small', text: '付款前先看這一期還有哪幾項沒確認。這裡只提醒，不會擋付款。' }), pays.length ? paged(pays, 'pay', function (x) { return payRow(x, checks); }) : el('p', { text: '沒有還沒付的期別。' }));
+  if (where === 'pay') { payPage(box, allPays, checks); box.append(owe.length ? el('div', { class: 'gone' }, fold('取消、還沒扣錢 ' + owe.length + ' 項', '', function () { return paged(owe, 'owe', unpaidLine, 'blines'); }, { free: true, open: !!home.owe })) : ''); }
   else if (where === 'doc') box.append(docs.length ? el('div', {}, docs.map(function (d) { return el('p', {}, el('a', { href: d[1], target: '_blank', rel: 'noopener noreferrer', text: d[0] })); })) : el('p', { text: '還沒有文件。' }));
   else if (where === 'note') box.append(noteBlock(notes, 'note', { pid: pid }));
   else if (where === 'loose') { var pics = el('div', {}); box.append(pics); showLoose(pid, pics); }
@@ -4546,20 +4569,19 @@ function fillLeads(box) {
   find.addEventListener('input', typed);
   function show() {
     list.textContent = ''; clear.hidden = !find.value;
-    var word = find.value.trim();
-    if (word) { found(word); return; }
-    var tab = home.leadTab || '要追', by = {}; LEADS.kinds.forEach(function (k) { by[k] = LEADS.people.filter(function (p) { return p.kind === k; }); });
+    var word = find.value.trim(), tab = home.leadTab || '要追', by = {}; LEADS.kinds.forEach(function (k) { by[k] = LEADS.people.filter(function (p) { return p.kind === k; }); });
     // 來客紀錄裡成交、但沒有留單的，也列在已成交
     by['已成交'] = by['已成交'].concat(LEADS.visits.filter(function (v) { return v.result === '成交' && !by['已成交'].some(function (p) { return p.name === v.name; }); }));
     by['全部'] = LEADS.people; by['來客紀錄'] = LEADS.visits;
-    function pick(key) { return function (v) { home[key] = v; if (key === 'leadTab') home.leadWhy = ''; seen().shown = {}; seen().card = ''; show(); list.querySelector(key === 'leadTab' ? 'select' : 'select + select').focus(); }; }
-    var items = by[tab], bar = el('div', { class: 'leadbar' }, dropDown('看哪一類', LEADS.kinds.concat('全部', '來客紀錄').map(function (k) { return [k, k + '　' + by[k].length + (k === '來客紀錄' ? ' 筆' : ' 位')]; }), tab, pick('leadTab')));
+    leadSide(by, word ? '' : tab, function (k) { home.leadTab = k; home.leadWhy = home.leadFind = find.value = ''; seen().shown = {}; seen().card = ''; show(); });
+    if (word) { found(word); return; }
+    var items = by[tab], bar = el('div', { class: 'leadbar' });
     if (tab === '不考慮') {
       var why = home.leadWhy || '', count = function (w) { return items.filter(function (p) { return p.why === w; }).length; }, none = count('');
-      bar.append(dropDown('為什麼不考慮', [['', '全部原因']].concat(LEADS.whys.map(function (w) { return [w, w + '　' + count(w) + ' 位']; }), none ? [['?', '沒寫原因　' + none + ' 位']] : []), why, pick('leadWhy')));
+      bar.append(dropDown('為什麼不考慮', [['', '全部原因']].concat(LEADS.whys.map(function (w) { return [w, w + '　' + count(w) + ' 位']; }), none ? [['?', '沒寫原因　' + none + ' 位']] : []), why, function (v) { home.leadWhy = v; seen().shown = {}; seen().card = ''; show(); list.querySelector('select').focus(); }));
       if (why) items = items.filter(function (p) { return p.why === (why === '?' ? '' : why); });
     }
-    items = newest(items); list.append(bar);
+    items = newest(items); if (bar.firstChild) list.append(bar);
     if (tab === '已成交') list.append(el('p', { class: 'small', text: '只有名單和來客紀錄裡標成交的，賣了幾戶看「銷售」。' }));
     list.append(items.length ? cards('lead' + tab, items, function (x) { return leadCard(x, tab === '要追' && x === items[0]); }) : el('p', { text: tab === '要追' ? '沒有要追的。' : '還沒有。' }));
   }
@@ -4575,6 +4597,14 @@ function fillLeads(box) {
     if (all.length) list.append(cards('leadfind', all, function (x) { return leadCard(x, all.length === 1); }));
   }
   box.append(el('div', { class: 'leadfind' }, find, clear), list); show();
+}
+/* 左欄：分類直接點。手機收成一個按鈕，跟工程的左欄一樣。now 空的＝正在找人。 */
+function leadSide(by, now, pick) {
+  var side = document.querySelector('[data-leadside]'); if (!side) return;
+  function row(k) { return el('button', { type: 'button', 'aria-pressed': String(k === now), on: { click: function () { pick(k); var on = side.querySelector('[aria-pressed=true]'); (on.offsetParent ? on : side.querySelector('.sidepick')).focus(); } } }, el('span', { text: k }), el('span', { class: 'count', text: String(by[k].length) })); }
+  var nav = el('div', { class: 'side', role: 'group', 'aria-label': '看哪一類' }, LEADS.kinds.map(row), el('hr'), ['全部', '來客紀錄'].map(row));
+  var open = el('button', { type: 'button', class: 'sidepick', 'aria-expanded': 'false', on: { click: function () { open.setAttribute('aria-expanded', String(nav.classList.toggle('on'))); } } }, el('b', { text: now ? now + '　' + by[now].length + (now === '來客紀錄' ? ' 筆' : ' 位') : '選分類' }));
+  side.textContent = ''; side.append(open, nav);
 }
 function newest(list) { return list.map(function (x, i) { return [x, i]; }).sort(function (a, b) { return a[0].day < b[0].day ? 1 : a[0].day > b[0].day ? -1 : b[1] - a[1]; }).map(function (x) { return x[0]; }); }
 function leadLine(label, value) { return el('div', { class: 'leadline' }, el('span', { text: label }), el('div', {}, value)); }
