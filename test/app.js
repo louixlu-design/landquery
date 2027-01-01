@@ -1199,6 +1199,7 @@ function readTodo(row) {
   t.date = (t.plan || t.due).slice(0, 10);   // 排定日期優先，沒排才看截止日期
   t.go = t.open && t.visit && daysTo(t.visit.slice(0, 10)) >= 0;   // 還沒到的到場時間，比排定日期早就照它排
   if (t.visit && (!t.date || t.go && t.visit.slice(0, 10) < t.date)) t.date = t.visit.slice(0, 10);
+  t.own = t.date;   // 自己的日期；底下還有沒做完的，linkTodos 會改成照底下的
   var m = /^\[(等待|確認|瑕疵)\]\s*/.exec(t.name);
   t.mark = m ? m[1] : ''; t.title = m ? t.name.slice(m[0].length) : t.name;
   return t;
@@ -1208,6 +1209,8 @@ function linkTodos(db) {
   db.todos.forEach(function (t) { t.up = by[t.parent.split('、')[0]] || null; if (t.up) t.up.kids.push(t); t.before = t.block.split('、').map(function (k) { return by[k]; }).filter(function (x) { return x && x !== t; }); t.wait = t.before.filter(function (x) { return x.open; }); });
   // 底下有人在等它的母項目，本身就是一步
   db.todos.forEach(function (t) { t.step = t.kids.some(function (k) { return k.before.indexOf(t) >= 0; }); });
+  // 底下還有沒做完的母項目（自己不是一步）：自己的日期不算，照底下最早的。只有要親自到的那天還算
+  db.todos.forEach(function (t) { t.head = t.open && !t.step && t.kids.some(function (k) { return k.open; }); t.date = !t.head ? t.own : t.go ? t.visit.slice(0, 10) : ''; });
   var jobs = [];
   db.todos.forEach(function (t) {
     var root = t, seen = {};
@@ -1217,7 +1220,7 @@ function linkTodos(db) {
   });
   db.jobs = jobs.map(makeJob);
 }
-/* 一件事：母項目加上底下全部步驟。沒有步驟的就是單獨一筆。cur 是輪到的那一筆，整件事照它的日期排。 */
+/* 一件事：母項目加上底下全部步驟。沒有步驟的就是單獨一筆。cur 是輪到的裡面日期最早的那一筆，整件事照它的日期排；same 是同一天的有幾筆。 */
 function makeJob(root) {
   var all = root.members, j = { id: root.id, root: root, all: all, open: all.some(function (t) { return t.open; }), title: root.title };
   root.members = null;
@@ -1231,9 +1234,9 @@ function makeJob(root) {
   j.chain = j.steps.some(function (t) { return t.open && t.before.some(function (w) { return put.indexOf(w) >= 0; }); });
   j.total = 0;
   j.steps.forEach(function (t) { t.no = j.chain && (t.open || t.before.length || put.some(function (x) { return x.before.indexOf(t) >= 0; })) ? ++j.total : 0; });
-  var ready = put.filter(function (t) { return t.open && !t.wait.length && t !== root; });
-  if (root.open && !root.wait.length && (root.date || root.step || !ready.length)) ready.push(root);
-  j.cur = ready.sort(byDate)[0] || null; j.date = j.cur ? j.cur.date : '';
+  var ready = put.filter(function (t) { return t.open && !t.wait.length && t !== root && (!t.head || t.date); });
+  if (root.open && !root.wait.length && (root.date || !root.head && (root.step || !ready.length))) ready.push(root);
+  j.cur = ready.sort(byDate)[0] || null; j.date = j.cur ? j.cur.date : ''; j.same = ready.filter(function (t) { return t.date === j.date; }).length;
   if (ASK && ASK.job === j.id) j.date = ASK.date;
   j.due = j.open && !!j.date && daysTo(j.date) <= 0;
   all.forEach(function (t) { t.job = j; });
@@ -1345,19 +1348,27 @@ function cards(key, items, make) {
   return paged(items, key, make, 'cards2');
 }
 function dateText(t) { return el('span', { class: t.open && t.date && daysTo(t.date) < 0 ? 'late' : null, text: when(t) }); }
+/* 整件事的日期是哪一項的，寫在前面，例如「一銀 晚 16 天」。有編號的步驟已經寫第幾步。底下都做完了就不再說晚幾天。 */
+function jobDate(j) {
+  var t = j.cur, late = t.date && daysTo(t.date) < 0;
+  if (late && t === j.root && !t.step && j.steps.length && !t.head) return '';
+  if (t === j.root || !t.date || j.chain && t.no) return dateText(t);
+  return el('span', { class: late ? 'late' : null, text: short(t.title, 14) + (j.same > 1 ? '等 ' + j.same + ' 項' : '') + ' ' + when(t) });
+}
 /* 一件事一張卡。opt.inside：已經在這個專案裡，不用再寫專案名稱。person：同一件事要聯絡的人。 */
 function jobCard(j, opt, person) {
   var t = j.cur, at = t && t.no, left = j.steps.filter(function (x) { return x.open; }).length;
   var sub = [opt.inside ? '' : j.root.group, person ? '聯絡 ' + person.name : '', j.steps.length ? j.chain && at ? '做到第 ' + at + ' 步，共 ' + j.total + ' 步' : left ? '還有 ' + left + ' 項' : '底下都做完了' : '',
-    ASK && ASK.job === j.id ? '' : t ? dateText(t) : '還在等：' + short(waitNames(j), 24), !j.steps.length && t && t.now ? short(t.now, 24) : ''].filter(Boolean);
+    ASK && ASK.job === j.id ? '' : t ? jobDate(j) : '還在等：' + short(waitNames(j), 24), !j.steps.length && t && t.now ? short(t.now, 24) : ''].filter(Boolean);
   var mine = person && t ? Object.assign({}, opt, { person: person }) : opt;   // 人和事同一張卡，只留一個「記錄」
   return card(j.id, [markTag(j.root), el('b', { text: j.title })], sub.map(function (x) { return el('span', {}, x); }), function () {
-    return [person ? el('div', { class: 'person' }, contactBody(person, !!t)) : ''].concat(j.steps.length ? stepsBody(j, mine) : panel(j.root, mine));
+    return [person ? el('div', { class: 'person' }, contactBody(person, !!t && !t.head)) : ''].concat(j.steps.length ? stepsBody(j, mine) : panel(j.root, mine));
   }, opt);
 }
 function waitNames(j) { var w = []; j.all.forEach(function (t) { if (t.open) t.wait.forEach(function (x) { if (w.indexOf(x.title) < 0 && x.job !== j) w.push(x.title); }); }); return w.join('、'); }
 function stepsBody(j, opt) {
   var done = j.steps.filter(function (t) { return !t.open; }), open = j.steps.filter(function (t) { return t.open; }), box = [], ask = ASK && ASK.job === j.id ? ASK : null, key = 'step' + j.id, mem = seen().shown;
+  if (j.root.head && j.root.plan && !ask) box.push(ownDate(j.root));
   if (j.cur === j.root && !j.root.step && !ask) box.push.apply(box, panel(j.root, opt));
   if (done.length > 1) box.push(fold('做完 ' + done.length + ' 步', '', function () { return paged(done, 'did' + j.id, function (t) { return stepRow(t, j, opt); }, 'steps'); }, { free: true }));
   else if (done.length) box.push(el('div', { class: 'steps' }, stepRow(done[0], j, opt)));
@@ -1379,7 +1390,30 @@ function stepRow(t, j, opt) {
   } } });
   if (now) inner.append.apply(inner, panel(t, opt, true).filter(Boolean));
   return el('div', { class: 'step' + (now ? ' now' : t.open ? '' : ' did') }, el('span', { class: 'no', 'aria-hidden': t.no ? null : 'true', text: t.open ? t.no || '' : '✓' }),
-    el('div', { class: 'stepin' }, el('div', {}, markTag(t), name), el('p', { class: 'small' }, waits.length ? waits.join('、') : dateText(t)), inner));
+    el('div', { class: 'stepin' }, el('div', {}, markTag(t), name), el('p', { class: 'small' }, waits.length ? waits.join('、') : t.head && !t.date ? '照底下的' : dateText(t)), inner));
+}
+/* 母項目自己還排著日期：那天不會再提醒，所以要寫出來，讓他列成底下一項或清掉。 */
+function ownDate(t) {
+  var warn = el('div', {}), form = el('div', {}), day = t.plan.slice(0, 10), acts = el('div', { class: 'actions' });
+  var add = link('列成底下一項', function () { acts.hidden = true; form.append(addUnder(t, warn, function () { form.textContent = warn.textContent = ''; acts.hidden = false; }, true)); });
+  var drop = link('不用了，清掉', function () { sendTodo(drop, warn, function () { return server('saveTodo', t.id, t.stamp, { act: 'plan', date: '' }); }, '清掉了：' + t.title + ' 自己的日期'); });
+  acts.append(add, drop);
+  return el('div', { class: 'asknext' }, el('p', { style: 'margin-top:0', text: '這件自己還排著 ' + shortDate(day) + '。現在日期照底下的，這一天不會再提醒。' }), form, warn, acts);
+}
+/* 在底下加一項，不分先後。take：把母項目自己的日期和狀況帶過去，母項目的日期清掉。 */
+function addUnder(t, warn, close, take) {
+  var name = el('input', { type: 'text', maxlength: 90, placeholder: '例如：一銀' }), note = el('input', { type: 'text', maxlength: 500, placeholder: '可以不填' }), date = el('input', { type: 'date' }), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+  if (take) { name.value = t.title.slice(0, 90); note.value = t.now.slice(0, 500); }
+  date.value = take ? t.plan.slice(0, 10) : later(0);
+  save.addEventListener('click', function () {
+    sendTodo(save, warn, function () { return server('addTodo', { name: name.value.trim() && (take && t.mark ? '[' + t.mark + '] ' : '') + name.value.trim(), note: note.value, date: date.value, under: t.id, take: take ? t.stamp : '' }); }, '加好了：' + name.value.trim());
+  });
+  return el('div', { class: 'todoform' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), el('label', {}, '哪天處理（清空就是不排）', date), el('label', { class: 'grow' }, '現在的狀況', note)), el('div', { class: 'actions', style: 'margin-top:12px' }, save, link('取消', close)));
+}
+/* 底下還有沒做完的，母項目要整件完成時先講清楚。 */
+function closeAll(t, warn, close) {
+  var n = t.kids.filter(function (k) { return k.open; }).length, yes = el('button', { type: 'button', class: 'go', text: '整件完成', on: { click: function () { finish(t, yes, warn); } } });
+  return el('div', { class: 'todoform' }, el('p', { text: '底下還有 ' + n + ' 項沒做完。整件完成後，那 ' + n + ' 項會變成單獨的待辦。' }), el('div', { class: 'actions' }, yes, link('取消', close)));
 }
 /* 下一步哪天做 */
 function askNext(t) {
@@ -1390,11 +1424,11 @@ function askNext(t) {
     if (!date) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: '請選日期。' })); return; }
     sendTodo(save, warn, function () { return server('saveTodo', t.id, t.stamp, { act: 'plan', date: date }); }, '排好了，' + shortDate(date) + '：' + t.title, null, false, function () { setAsk(left); });
   });
-  return el('div', { class: 'ask' }, el('b', { text: '下一步：' + t.title }), el('div', { class: 'lab', text: '什麼時候做？' }), pick.node, warn, el('div', { class: 'actions' }, save, link('先不排', function () { if (busy) return; setAsk(on()); view.scroll = window.scrollY; draw(); })));
+  return el('div', { class: 'asknext' }, el('b', { text: '下一步：' + t.title }), el('div', { class: 'lab', text: '什麼時候做？' }), pick.node, warn, el('div', { class: 'actions' }, save, link('先不排', function () { if (busy) return; setAsk(on()); view.scroll = window.scrollY; draw(); })));
 }
 function askClose(j) {
   var warn = el('div', {}), yes = el('button', { type: 'button', class: 'go', text: '一起完成', on: { click: function () { finish(j.root, yes, warn); } } });
-  return el('div', { class: 'ask' }, el('b', { text: '步驟都做完了，「' + j.title + '」要一起完成嗎？' }), warn, el('div', { class: 'actions', style: 'margin-top:12px' }, yes, link('還沒', function () { if (busy) return; setAsk(null); view.scroll = window.scrollY; draw(); })));
+  return el('div', { class: 'asknext' }, el('b', { text: '步驟都做完了，「' + j.title + '」要一起完成嗎？' }), warn, el('div', { class: 'actions', style: 'margin-top:12px' }, yes, link('還沒', function () { if (busy) return; setAsk(null); view.scroll = window.scrollY; draw(); })));
 }
 /* 一筆的內容：現在的狀況、按鈕，其他收在「明細」。 */
 function panel(t, opt, step) {
@@ -1405,12 +1439,13 @@ function panel(t, opt, step) {
     var back = link('改回未完成', function () { sendTodo(back, warn, function () { return server('saveTodo', t.id, t.stamp, { act: 'reopen' }); }, '改回未完成：' + t.title, null, false, function () { setAsk(null); }); });
     acts.append(back);
   } else if (t.wait.length) acts.append(link('改字', function () { show(noteForm(t, warn, shut)); }));
+  else if (t.head) acts.append(link('加一項', function () { show(addUnder(t, warn, shut)); }), link('改字', function () { show(noteForm(t, warn, shut)); }), link('整件完成', function () { show(closeAll(t, warn, shut)); }));   // 日期照底下的，不在這裡改
   else {
     var off = link('改天', function () { putOff(t, off, warn, t === t.job.cur ? opt.person : null); });
     off.className = 'link off';
     acts.append(el('button', { type: 'button', class: 'go', text: '記錄', on: { click: function () { show(todoForm(t, warn, shut, t === t.job.cur ? opt.person : null)); } } }), off);
   }
-  return [t.visit ? visitLine(t) : '', t.wait.length && !step ? el('p', { class: 'small', text: '要先等：' + t.wait.map(function (x) { return x.title; }).join('、') }) : '', t.now ? el('p', { class: 'now', text: t.now }) : '', form, warn, acts,
+  return [t.head && t.plan && t !== t.job.root ? ownDate(t) : '', t.visit ? visitLine(t) : '', t.wait.length && !step ? el('p', { class: 'small', text: '要先等：' + t.wait.map(function (x) { return x.title; }).join('、') }) : '', t.now ? el('p', { class: 'now', text: t.now }) : '', form, warn, acts,
     fold('明細', '', function () { return detail(t, opt, show, warn, shut); }, { free: true })];
 }
 function detail(t, opt, show, warn, shut) {
@@ -1422,7 +1457,7 @@ function detail(t, opt, show, warn, shut) {
   if (t.up) facts.push('屬於：' + t.up.title);
   return [el('p', { class: 'small facts' }, facts.map(function (f, i) { return [i ? '　' : '', f]; })),
     t.open ? el('div', { class: 'actions' }, CALENDAR_ON && DB.can.owner && !t.visit ? link('我要親自到', function () { show(visitForm(t, warn, '', shut)); }) : '',
-      link('加下一步', function () { show(nextStep(t, warn, shut)); }), link('改要先等哪一筆', function () { show(waitForm(t, warn, shut)); })) : '',
+      t.head ? '' : link('加下一步', function () { show(nextStep(t, warn, shut)); }), link('改要先等哪一筆', function () { show(waitForm(t, warn, shut)); })) : '',
     t.story || t.notion ? el('div', {}, storyBlock(t.story, 'story' + t.id, '舊說明'), t.notion ? el('p', {}, el('a', { href: t.notion, target: '_blank', rel: 'noopener noreferrer', text: '在 Notion 看原本這筆' })) : '') : ''];
 }
 /* 「經過」拆成一筆一筆，格式見 todo.gs 的 addStory_。rest 是最早的整段說明。 */
@@ -1492,7 +1527,7 @@ function visitLine(t) {
     place = r.place;
     if (!r.made && t.open && !form.firstChild) { buttons(false); note.textContent += (note.textContent ? '。' : '') + '連到日曆原有的行程，要改時間請在日曆改。'; }
     if (r.row) {
-      var now = readTodo(r.row); ['visit', 'stamp', 'date', 'go'].forEach(function (k) { t[k] = now[k]; });
+      var now = readTodo(r.row); ['visit', 'stamp', 'own', 'go'].forEach(function (k) { t[k] = now[k]; }); linkTodos(DB);
       text.textContent = ''; text.append(el('b', { text: '到場 ' + slash(t.visit) }), '（日曆改過，已跟著改）');
     }
   }, function (e) { note.textContent = reason(e); });
@@ -1616,6 +1651,8 @@ function moreRounds(add) {
   return n;
 }
 function urgent(a, b) { return b.top - a.top || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0); }
+/* 母項目標了很重要，底下的也算。 */
+function topJob(j) { return !!j.cur && j.cur.rank === '很重要' || j.root.head && j.root.rank === '很重要'; }
 function todayItems() {
   var day = later(0), list = [], taken = {};
   // 名字已經寫在某筆待辦裡的人，和那件事算同一件
@@ -1624,13 +1661,13 @@ function todayItems() {
     if (!due && !did) return;
     if (c.role.indexOf('仲介') >= 0 && c.name.length > 1) j = DB.jobs.filter(function (x) { return x.open && !taken[x.id] && x.all.some(function (t) { return t.open && t.name.indexOf(c.name) >= 0; }); })[0] || null;
     if (j) taken[j.id] = true;
-    list.push({ id: j ? j.id : c.id, person: c, job: j, kind: c.role.indexOf('仲介') >= 0 ? 'person' : 'other', date: c.next, top: !!j && !!j.cur && j.cur.rank === '很重要', did: did, stamp: day });
+    list.push({ id: j ? j.id : c.id, person: c, job: j, kind: c.role.indexOf('仲介') >= 0 ? 'person' : 'other', date: c.next, top: !!j && topJob(j), did: did, stamp: day });
   });
   DB.jobs.forEach(function (j) {
     if (taken[j.id]) return;
-    var last = j.all.filter(function (t) { return t.stamp.slice(0, 10) === day && (t.open ? !(/^web/.test(t.id) && t.state === '未開始') : t.done === day || readStory(t.story).list.some(function (x) { return !x.old && x.day === t.done; })); }).map(function (t) { return t.stamp; }).sort().pop() || '';
+    var last = j.all.filter(function (t) { return !t.head && t.stamp.slice(0, 10) === day && (t.open ? !(/^web/.test(t.id) && t.state === '未開始') : t.done === day || readStory(t.story).list.some(function (x) { return !x.old && x.day === t.done; })); }).map(function (t) { return t.stamp; }).sort().pop() || '';
     var asked = ASK && ASK.job === j.id, did = !!last && (asked || !j.due);
-    if (j.due || did) list.push({ id: j.id, job: j, kind: kindOf(j.cur || j.root), date: j.date, top: !!j.cur && j.cur.rank === '很重要', did: did, stamp: last });
+    if (j.due || did) list.push({ id: j.id, job: j, kind: kindOf(j.cur || j.root), date: j.date, top: topJob(j), did: did, stamp: last });
   });
   list.sort(urgent);
   var did = list.filter(function (x) { return x.did; }).sort(function (a, b) { return a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0; }), left = list.filter(function (x) { return !x.did; });
