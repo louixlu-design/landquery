@@ -1192,6 +1192,29 @@ var CALENDAR_ON = true;   // 後台還沒有日曆授權時，build.py 加 nocal
 var TODO_OPEN = ['進行中', '未開始', '暫緩'];
 function iso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 function later(days) { var d = new Date(); d.setDate(d.getDate() + days); return iso(d); }
+/* 平日放假的日子（月日），照人事行政總處「政府行政機關辦公日曆表」，含補假。每年公告後加一行。核對：週末天數＋這裡的天數＝公告的全年放假日數（2027 是 104＋17＝121）。 */
+var DAYS_OFF = {
+  2027: '01-01 02-04 02-05 02-08 02-09 02-10 03-01 04-05 04-06 04-30 06-09 09-15 09-28 10-11 10-25 12-24 12-31'
+};
+function dayOf(day) { var p = day.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
+function weekName(day) { return '日一二三四五六'.charAt(dayOf(day).getDay()); }
+function plusDays(day, n) { var d = dayOf(day); d.setDate(d.getDate() + n); return iso(d); }
+/* 遇到週末或放假就往後推到上班日 */
+function workday(day) {
+  while (/[六日]/.test(weekName(day)) || (DAYS_OFF[day.slice(0, 4)] || '').split(' ').indexOf(day.slice(5)) >= 0) day = plusDays(day, 1);
+  return day;
+}
+/* 下個工作日、下週一、一週後：[日期, 名稱, 按鈕上的字]。同一天只留一個，留「下週一」。下週一放假就是下週第一個上班日，例如「下週二」；整週放假就不列。 */
+function workdays(today) {
+  var first = workday(plusDays(today, 1)), monday = plusDays(today, (8 - dayOf(today).getDay()) % 7 || 7), next = workday(monday), week = workday(plusDays(today, 7)), list = [];
+  if (next > plusDays(monday, 6)) next = '';
+  if (first !== next) list.push(workLabel(first, '下個工作日'));
+  if (next) list.push([next, '下週' + weekName(next), '下週' + weekName(next) + ' ' + shortDay(next)]);
+  if (week !== first && week !== next) list.push(workLabel(week, '一週後'));
+  return list;
+}
+function shortDay(day) { var p = day.split('-').map(Number); return p[1] + '/' + p[2]; }
+function workLabel(day, name) { return [day, name, name + ' ' + shortDay(day) + '（' + weekName(day) + '）']; }
 function readTodo(row) {
   var t = {}; TODO_COLS.forEach(function (c, i) { t[c] = row[i] || ''; });
   t.pids = t.projects.split('、').filter(Boolean).map(Number);
@@ -1313,9 +1336,18 @@ function undoRecord(t) {
   return function (now, key) { sendTodo(null, null, function () { return server('undoRecord', key); }, '復原了：' + t.title, null, false, function () { setAsk(null); }); };
 }
 function setAsk(ask) { ASK = ask; linkTodos(DB); }
-/* 改天：往後 7 天。原本的日期帶時間或是一段期間的，不能照原樣復原，就不給復原。 */
-function putOff(t, button, warn, person) {
-  var was = t.plan, to = later(7);
+/* 改天：選一天。原本的日期帶時間或是一段期間的，不能照原樣復原，就不給復原。 */
+function offForm(t, warn, close, person) {
+  var pick = nextDate(7), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+  save.addEventListener('click', function () {
+    var to = pick.value(), bad = !to ? '請選日期。' : to < later(0) ? '日期要選今天或以後。' : '';
+    if (bad) { warn.textContent = ''; warn.append(el('p', { class: 'warn', role: 'alert', text: bad })); return; }
+    putOff(t, to, save, warn, person);
+  });
+  return el('div', { class: 'todoform' }, el('div', { class: 'lab', text: '改到哪天' }), pick.node, el('div', { class: 'actions', style: 'margin-top:12px' }, save, link('取消', close)));
+}
+function putOff(t, to, button, warn, person) {
+  var was = t.plan;
   // 人和事同一張卡：兩個都往後，不然人還在，卡片不會離開今天
   if (person) return sendTodo(button, warn, function () { return server('recordTodo', t.id, t.stamp, { then: 'later', date: to, people: [[person.id, contactStamp(person)]] }); }, '改到 ' + shortDate(to) + '：' + t.title, undoRecord(t));
   sendTodo(button, warn, function () { return server('saveTodo', t.id, t.stamp, { act: 'plan', date: to }); }, '改到 ' + shortDate(to) + '：' + t.title, /^(\d{4}-\d\d-\d\d)?$/.test(was) ? function (now) {
@@ -1402,13 +1434,12 @@ function ownDate(t) {
 }
 /* 在底下加一項，不分先後。take：把母項目自己的日期和狀況帶過去，母項目的日期清掉。 */
 function addUnder(t, warn, close, take) {
-  var name = el('input', { type: 'text', maxlength: 90, placeholder: '例如：一銀' }), note = el('input', { type: 'text', maxlength: 500, placeholder: '可以不填' }), date = el('input', { type: 'date' }), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+  var name = el('input', { type: 'text', maxlength: 90, placeholder: '例如：一銀' }), note = el('input', { type: 'text', maxlength: 500, placeholder: '可以不填' }), date = startDate(take ? t.plan.slice(0, 10) : later(0)), save = el('button', { type: 'button', class: 'go', text: '存起來' });
   if (take) { name.value = t.title.slice(0, 90); note.value = t.now.slice(0, 500); }
-  date.value = take ? t.plan.slice(0, 10) : later(0);
   save.addEventListener('click', function () {
-    sendTodo(save, warn, function () { return server('addTodo', { name: name.value.trim() && (take && t.mark ? '[' + t.mark + '] ' : '') + name.value.trim(), note: note.value, date: date.value, under: t.id, take: take ? t.stamp : '' }); }, '加好了：' + name.value.trim());
+    sendTodo(save, warn, function () { return server('addTodo', { name: name.value.trim() && (take && t.mark ? '[' + t.mark + '] ' : '') + name.value.trim(), note: note.value, date: date.value(), under: t.id, take: take ? t.stamp : '' }); }, '加好了：' + name.value.trim());
   });
-  return el('div', { class: 'todoform' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), el('label', {}, '哪天處理（清空就是不排）', date), el('label', { class: 'grow' }, '現在的狀況', note)), el('div', { class: 'actions', style: 'margin-top:12px' }, save, link('取消', close)));
+  return el('div', { class: 'todoform' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), el('label', { class: 'grow' }, '現在的狀況', note)), el('div', { class: 'lab', text: '哪天處理' }), date.node, el('div', { class: 'actions', style: 'margin-top:12px' }, save, link('取消', close)));
 }
 /* 底下還有沒做完的，母項目要整件完成時先講清楚。 */
 function closeAll(t, warn, close) {
@@ -1417,7 +1448,7 @@ function closeAll(t, warn, close) {
 }
 /* 下一步哪天做 */
 function askNext(t) {
-  var pick = nextDate(later(2), true), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+  var pick = nextDate(1), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' });
   function on() { var left = ASK.next.slice(1); return left.length ? { job: ASK.job, next: left, date: ASK.date } : null; }
   save.addEventListener('click', function () {
     var date = pick.value(), left = on();
@@ -1441,7 +1472,7 @@ function panel(t, opt, step) {
   } else if (t.wait.length) acts.append(link('改字', function () { show(noteForm(t, warn, shut)); }));
   else if (t.head) acts.append(link('加一項', function () { show(addUnder(t, warn, shut)); }), link('改字', function () { show(noteForm(t, warn, shut)); }), link('整件完成', function () { show(closeAll(t, warn, shut)); }));   // 日期照底下的，不在這裡改
   else {
-    var off = link('改天', function () { putOff(t, off, warn, t === t.job.cur ? opt.person : null); });
+    var off = link('改天', function () { show(offForm(t, warn, shut, t === t.job.cur ? opt.person : null)); });
     off.className = 'link off';
     acts.append(el('button', { type: 'button', class: 'go', text: '記錄', on: { click: function () { show(todoForm(t, warn, shut, t === t.job.cur ? opt.person : null)); } } }), off);
   }
@@ -1563,7 +1594,7 @@ function visitForm(t, warn, place, close) {
 /* 記錄：結果、哪天的事、接下來三選一。待辦名稱裡有人脈的名字，或和人併成一張卡的，順便更新那個人。 */
 function todoForm(t, warn, close, person) {
   var note = el('textarea', { rows: 3, maxlength: 500, placeholder: '例如：已塗銷' }), day = pastDate(paint), then = 'again', bar = el('div', {}), box = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' });
-  var again = nextDate(later(7), true), soon = nextDate(later(2), true), name = el('input', { type: 'text', maxlength: 100, placeholder: '例如：領 601、602 新謄本' }), ready = followers(t).filter(function (x) { return x.job === t.job; })[0] || null;
+  var again = nextDate(7), soon = nextDate(1), name = el('input', { type: 'text', maxlength: 100, placeholder: '例如：領 601、602 新謄本' }), ready = followers(t).filter(function (x) { return x.job === t.job; })[0] || null;
   var people = DB.contacts.filter(function (c) { return c === person || c.name.length > 1 && (t.name.indexOf(c.name) >= 0 || t.job.root.name.indexOf(c.name) >= 0); }).slice(0, 5), ticks = people.map(function () { return el('input', { type: 'checkbox', checked: true }); });
   function paint() {
     bar.textContent = box.textContent = '';
@@ -1590,14 +1621,15 @@ function todoForm(t, warn, close, person) {
   return el('div', { class: 'todoform' }, el('label', {}, '結果（寫一句，可以不填）', note), el('div', { class: 'lab', text: '哪天的事' }), day.node, el('div', { class: 'lab', text: '接下來' }), bar, box,
     people.map(function (c, i) { return el('label', { class: 'tick' }, ticks[i], el('span', { text: '有聯絡到「' + c.name + '」，上次聯絡一起更新' })); }), el('div', { class: 'actions', style: 'margin-top:12px' }, save, link('取消', close)));
 }
-/* 一排日期按鈕，最後一個是自己選。list 回傳 [日期, 名稱]。 */
+/* 一排日期按鈕，最後一個是自己選。list 是 [日期, 名稱, 按鈕上的字]，第三個沒給就寫「名稱（日期）」。start 不在 list 裡就直接打開「選日期」。 */
 function dateBar(list, start, change, max) {
-  var value = start, date = el('input', { type: 'date', 'aria-label': '選日期', hidden: true, max: max || null }), row = el('div', { class: 'tabs', role: 'group' }), other = false;
+  var value = start, date = el('input', { type: 'date', 'aria-label': '選日期', hidden: true, max: max || null }), row = el('div', { class: 'tabs', role: 'group' }), other = !list.some(function (o) { return o[0] === start; });
+  if (other) { date.value = start; date.hidden = false; }
   function paint() {
     row.textContent = '';
     list.concat([['', '選日期']]).forEach(function (o) {
       var on = o[0] ? !other && value === o[0] : other;
-      row.append(el('button', { type: 'button', 'aria-pressed': String(on), text: o[1] + (o[0] ? '（' + shortDate(o[0]) + '）' : ''), on: { click: function () { other = !o[0]; value = o[0]; date.hidden = !other; date.value = ''; paint(); if (other) date.focus(); if (change) change(); } } }));
+      row.append(el('button', { type: 'button', 'aria-pressed': String(on), text: o[2] || o[1] + (o[0] ? '（' + shortDate(o[0]) + '）' : ''), on: { click: function () { other = !o[0]; value = o[0]; date.hidden = !other; date.value = ''; paint(); if (other) date.focus(); if (change) change(); } } }));
     });
     row.append(date);
   }
@@ -1605,8 +1637,22 @@ function dateBar(list, start, change, max) {
   paint();
   return { node: row, value: function () { return value; } };
 }
-/* 2 天後、7 天後、選日期；soon 是要不要多一個明天 */
-function nextDate(start, soon) { return dateBar((soon ? [[later(1), '明天']] : []).concat([[later(2), '2 天後'], [later(7), '7 天後']]), start); }
+/* 追蹤日：下個工作日、下週一、一週後、選日期。days 是一開始選幾天後（推到上班日）；before、after 是另外加在前後的選項，一樣推到上班日。 */
+function nextDate(days, before, after) {
+  var list = [], today = later(0);
+  (before || []).map(function (o) { return workLabel(workday(later(o[0])), o[1]); }).concat(workdays(today), (after || []).map(function (o) { return workLabel(workday(later(o[0])), o[1]); })).forEach(function (o) { if (!list.some(function (x) { return x[0] === o[0]; })) list.push(o); });
+  return holidayNote(list, dateBar(list, workday(later(days))));
+}
+/* 新的一件事哪天處理：多了今天和不排 */
+function startDate(start) {
+  var list = [[later(0), '今天']].concat(workdays(later(0)), [['none', '不排', '不排']]), bar = holidayNote(list, dateBar(list, start));
+  return { node: bar.node, value: function () { var v = bar.value(); return v === 'none' ? '' : v; } };
+}
+/* 算到還沒放假日表的年份，要講清楚 */
+function holidayNote(list, bar) {
+  var miss = list.map(function (o) { return o[0].slice(0, 4); }).filter(function (y) { return /^\d/.test(y) && !DAYS_OFF[y]; })[0];
+  return miss ? { node: el('div', {}, bar.node, el('p', { class: 'small', text: miss + ' 年的國定假日還沒放進來，只避開週末。' })), value: bar.value } : bar;
+}
 /* 已經發生的事：今天、昨天、選日期 */
 function pastDate(change) { return dateBar([[later(0), '今天'], [later(-1), '昨天']], later(0), change, later(0)); }
 /* 一次最多 6 筆，用上一頁、下一頁換，不往下接長。whole 是把這一頁整個畫出來的方式，沒給就一筆一筆畫。 */
@@ -1820,12 +1866,11 @@ function showTodos() {
   paint();
 }
 function newTodo(close, pid, group) {
-  var name = el('input', { type: 'text', maxlength: 100, placeholder: '例如：問余經理會簽進度' }), note = el('input', { type: 'text', maxlength: 500, placeholder: '可以不填' }), date = el('input', { type: 'date' });
+  var name = el('input', { type: 'text', maxlength: 100, placeholder: '例如：問余經理會簽進度' }), note = el('input', { type: 'text', maxlength: 500, placeholder: '可以不填' }), date = startDate(later(0));
   var project = el('select', {}, el('option', { value: '', text: '不歸專案' }), DB.projects.map(function (p) { return el('option', { value: String(p.id), selected: p.id === pid, text: p.title }); }));
   var save = el('button', { type: 'button', class: 'go', text: '存起來' }), warn = el('div', {});
-  date.value = later(0);
-  save.addEventListener('click', function () { sendTodo(save, warn, function () { return server('addTodo', { name: name.value, note: note.value, date: date.value, project: group ? '' : project.value, group: group || '' }); }, '加好了：' + name.value.trim()); });
-  return el('div', { class: 'job', style: 'margin:0 0 16px' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), group ? el('div', { class: 'small', style: 'align-self:end;padding-bottom:12px', text: '專案：' + group }) : el('label', {}, '專案', project), el('label', {}, '哪天處理（清空就是不排）', date), el('label', { class: 'grow' }, '現在的狀況', note)), warn, el('div', { class: 'actions' }, save, link('取消', close)));
+  save.addEventListener('click', function () { sendTodo(save, warn, function () { return server('addTodo', { name: name.value, note: note.value, date: date.value(), project: group ? '' : project.value, group: group || '' }); }, '加好了：' + name.value.trim()); });
+  return el('div', { class: 'job', style: 'margin:0 0 16px' }, el('div', { class: 'form', style: 'margin-top:0' }, el('label', { class: 'grow' }, '要做什麼', name), group ? el('div', { class: 'small', style: 'align-self:end;padding-bottom:12px', text: '專案：' + group }) : el('label', {}, '專案', project), el('label', { class: 'grow' }, '現在的狀況', note)), el('div', { class: 'lab', text: '哪天處理' }), date.node, warn, el('div', { class: 'actions' }, save, link('取消', close)));
 }
 /* ---------- 人脈 ---------- */
 var CONTACT_COLS = ['id', 'name', 'role', 'org', 'phone', 'area', 'projects', 'group', 'target', 'need', 'now', 'last', 'next', 'often', 'gap', 'story', 'notion'];
@@ -1854,7 +1899,7 @@ function contactBody(c, shared) {
 }
 function contactForm(c, warn, close) {
   var gap = Number(c.gap) > 0 ? Number(c.gap) : 0, note = el('textarea', { rows: 3, maxlength: 500, placeholder: '例如：有興趣，等報價' }), day = pastDate(), then = gap ? 'again' : 'none', bar = el('div', {}), box = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' });
-  var next = dateBar((gap && gap !== 7 && gap !== 30 ? [[later(gap), c.often || gap + ' 天後']] : []).concat([[later(7), '7 天後'], [later(30), '30 天後']]), later(gap || 7));
+  var next = nextDate(gap || 7, gap ? [[gap, c.often || gap + ' 天後']] : [], [[30, '30 天後']]);
   function paint() {
     bar.textContent = box.textContent = '';
     bar.append(el('div', { class: 'tabs', role: 'group', 'aria-label': '接下來' }, [['again', '還要再聯絡'], ['none', '先不排']].map(function (o) { return el('button', { type: 'button', 'aria-pressed': String(then === o[0]), text: o[1], on: { click: function () { then = o[0]; warn.textContent = ''; paint(); } } }); })));
@@ -2345,7 +2390,7 @@ function fixButton(f, warn) {
 function faultMore(f, inline) {
   var bad = f.state === '待改善', c = checkOf(f), form = el('div', {}), warn = el('div', {}), to = shotTo_('fault', f, f.place || f.problem), acts = el('div', { class: 'actions acts' });
   var wait = el('button', { type: 'button', class: inline ? 'link' : 'go line', text: '還沒好', on: { click: function () {
-    var note = el('textarea', { rows: 2, maxlength: 300, placeholder: '可以不填' }), pick = nextDate(later(7)), save = el('button', { type: 'button', class: 'go', text: '存起來' });
+    var note = el('textarea', { rows: 2, maxlength: 300, placeholder: '可以不填' }), pick = nextDate(7), save = el('button', { type: 'button', class: 'go', text: '存起來' });
     save.addEventListener('click', function () { sendBuild(save, warn, function () { return server('saveFault', f.id, f.stamp, { act: 'wait', note: note.value, date: pick.value() }); }, ['還沒好', f.place || f.problem]); });
     acts.hidden = true;
     form.append(el('div', { class: 'todoform' }, el('label', {}, '現在的狀況', note), el('div', { class: 'lab', text: '改成什麼時候要好' }), pick.node, el('div', { class: 'actions' }, save, link('取消', function () { form.textContent = ''; acts.hidden = false; }))));
@@ -2391,7 +2436,7 @@ function checkBody(c) {
 function faultForm(c, warn, close, unit) {
   // 存之前拍的先放著，存好就跟著歸到這處缺失
   var shots = [], count = el('span', { class: 'small', role: 'status' }), to = { label: '這處缺失', take: function (files) { shots = shots.concat(files); count.textContent = '拍了 ' + shots.length + ' 張，存好就會上傳'; } };
-  var place = el('input', { type: 'text', maxlength: unit ? 50 : 60, placeholder: unit ? '可以不填，例如：主臥靠窗' : '例如：3A 陽台' }), problem = el('textarea', { rows: 2, maxlength: 300, placeholder: '例如：磁磚邊緣破損' }), pick = nextDate(later(7)), save = el('button', { type: 'button', class: 'go', text: '登記缺失' });
+  var place = el('input', { type: 'text', maxlength: unit ? 50 : 60, placeholder: unit ? '可以不填，例如：主臥靠窗' : '例如：3A 陽台' }), problem = el('textarea', { rows: 2, maxlength: 300, placeholder: '例如：磁磚邊緣破損' }), pick = nextDate(7), save = el('button', { type: 'button', class: 'go', text: '登記缺失' });
   function at() { return unit ? (unit + ' ' + place.value.trim()).trim() : place.value; }
   save.addEventListener('click', function () { sendBuild(save, warn, function () { return server('saveCheck', c.id, c.stamp, { act: 'fault', place: at(), problem: problem.value, date: pick.value() }).then(function (out) { takeShots({ kind: 'fault', item: String(out.faults[0][0]), label: at() || problem.value }, shots); return out; }); }, ['登記缺失', c.name]); });
   return el('div', { class: 'todoform' }, el('label', {}, unit ? unit + ' 的哪裡' : '戶別或位置', el('br'), place), el('label', { style: 'margin-top:12px' }, '哪裡有問題', problem), el('div', { class: 'actions', style: 'margin-top:12px' }, shotButton(to, true), shotButton(to, false), count), el('div', { class: 'lab', text: '什麼時候要改好' }), pick.node, el('div', { class: 'actions' }, save, link('取消', close)));
@@ -3627,7 +3672,7 @@ function openNote(id) {
 }
 /* 放進待辦：名稱先帶原文，改短就好，不用重打。 */
 function noteTodo(text, pid, from, close, after) {
-  var name = el('input', { type: 'text', maxlength: 100 }), soon = nextDate(later(0), true), project = el('select', {}, el('option', { value: '', text: '不歸專案' }), DB.projects.map(function (p) { return el('option', { value: String(p.id), selected: String(p.id) === String(pid), text: p.title }); })), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' }), day = dateBar([[later(0), '今天'], [later(1), '明天'], [later(7), '7 天後']], later(0));
+  var name = el('input', { type: 'text', maxlength: 100 }), project = el('select', {}, el('option', { value: '', text: '不歸專案' }), DB.projects.map(function (p) { return el('option', { value: String(p.id), selected: String(p.id) === String(pid), text: p.title }); })), warn = el('div', {}), save = el('button', { type: 'button', class: 'go', text: '存起來' }), day = startDate(later(0));
   name.value = text.replace(/\s+/g, ' ').trim().slice(0, 100);
   save.addEventListener('click', function () {
     var title = name.value.trim();
